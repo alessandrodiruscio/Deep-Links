@@ -144,7 +144,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     },
     {
       q: "Qual è la differenza esatta tra il Piano Free e il Piano PRO?",
-      a: "Il Piano Free è gratuito per sempre e consente di gestire fino a 5 deep link con bypass completo e redirect nativo. Il Piano PRO offre link illimitati, click e traffico illimitati, dominio personalizzato con branding proprietario e supporto prioritario."
+      a: "Il Piano Free è gratuito per sempre e consente di gestire fino a 3 deep link con bypass completo e redirect nativo. Il Piano PRO sblocca deep link illimitati, la dashboard completa di Statistiche & Analytics (dispositivi, sorgenti social e tasso di bypass), traffico illimitato e supporto prioritario."
     }
   ];
 
@@ -986,7 +986,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               0€
             </div>
             <div className="text-xs font-semibold text-slate-900 dark:text-white">Inizio Gratuito</div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">5 deep link inclusi subito</div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400">3 deep link inclusi subito</div>
           </div>
         </div>
       </section>
@@ -1003,7 +1003,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             Due Soli Piani Semplici. Nessun Costo Nascosto.
           </h2>
           <p className="text-sm text-slate-600 dark:text-slate-400 max-w-lg mx-auto">
-            Inizia gratis con fino a 5 link per sempre, oppure passa a SmartJump Pro pagando in sicurezza con Stripe o PayPal.
+            Inizia gratis con fino a 3 link per sempre, oppure passa a SmartJump Pro pagando in sicurezza con Stripe o PayPal.
           </p>
 
           {/* Monthly / Annual Billing Switcher */}
@@ -1057,7 +1057,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <ul className="space-y-3 text-xs text-slate-600 dark:text-slate-300 pt-2 border-t border-slate-100 dark:border-slate-800">
                 <li className="flex items-center gap-2.5">
                   <Check className="w-4 h-4 text-pink-600 dark:text-pink-400 shrink-0" />
-                  <span><strong className="text-slate-900 dark:text-white">Fino a 5 deep link attivi</strong> contemporaneamente</span>
+                  <span><strong className="text-slate-900 dark:text-white">Fino a 3 deep link attivi</strong> contemporaneamente</span>
                 </li>
                 <li className="flex items-center gap-2.5">
                   <Check className="w-4 h-4 text-pink-600 dark:text-pink-400 shrink-0" />
@@ -1067,9 +1067,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <Check className="w-4 h-4 text-pink-600 dark:text-pink-400 shrink-0" />
                   <span>Smart Redirect iOS Universal Links & Android Intent</span>
                 </li>
-                <li className="flex items-center gap-2.5">
-                  <Check className="w-4 h-4 text-pink-600 dark:text-pink-400 shrink-0" />
-                  <span>Statistiche di base su click totali e dispositivi</span>
+                <li className="flex items-center gap-2.5 text-slate-400 dark:text-slate-500">
+                  <span className="w-4 h-4 text-slate-300 dark:text-slate-600 font-bold shrink-0">✕</span>
+                  <span>Statistiche & Analytics complete (esclusivo PRO)</span>
                 </li>
                 <li className="flex items-center gap-2.5 text-slate-400 dark:text-slate-500">
                   <span className="w-4 h-4 text-slate-300 dark:text-slate-600 font-bold shrink-0">✕</span>
@@ -1119,15 +1119,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <ul className="space-y-3 text-xs text-slate-700 dark:text-slate-200 pt-2 border-t border-slate-100 dark:border-slate-800">
                 <li className="flex items-center gap-2.5">
                   <Check className="w-4 h-4 text-pink-600 dark:text-pink-400 shrink-0" />
-                  <span><strong className="text-slate-900 dark:text-white">Deep Link ILLIMITATI</strong> (nessun blocco di 5 link)</span>
+                  <span><strong className="text-slate-900 dark:text-white">Deep Link ILLIMITATI</strong> (nessun blocco di 3 link)</span>
                 </li>
                 <li className="flex items-center gap-2.5">
                   <Check className="w-4 h-4 text-pink-600 dark:text-pink-400 shrink-0" />
-                  <span>Click, redirect e visitatori senza limiti di traffico</span>
+                  <span><strong className="text-slate-900 dark:text-white">Analytics & Statistiche complete</strong> (dispositivi, social, bypass)</span>
                 </li>
                 <li className="flex items-center gap-2.5">
                   <Check className="w-4 h-4 text-pink-600 dark:text-pink-400 shrink-0" />
-                  <span>Cartelle, note coupon e QR Code illimitati</span>
+                  <span>Click, redirect, cartelle, note coupon e QR Code illimitati</span>
                 </li>
                 <li className="flex items-center gap-2.5">
                   <Check className="w-4 h-4 text-pink-600 dark:text-pink-400 shrink-0" />

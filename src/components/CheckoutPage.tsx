@@ -43,11 +43,11 @@ interface CheckoutPageProps {
 }
 
 const PRO_FEATURES = [
-  'Deep Link illimitati (nessun limite di 5 link)',
+  'Deep Link illimitati (nessun limite di 3 link)',
+  'Dashboard Statistiche & Analytics complete (esclusiva PRO)',
   'Click, redirect e visitatori senza alcuna quota',
   'Bypass automatico WebView su Instagram, TikTok, Facebook e WhatsApp',
   'Cartelle personalizzate e note/coupon sempre visibili in lista',
-  'Statistiche dettagliate per dispositivo, app e performance',
   'QR Code scaricabili ad alta risoluzione per ogni link',
   'Disdetta in qualsiasi momento senza vincoli',
 ];

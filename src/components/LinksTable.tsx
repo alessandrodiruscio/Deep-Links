@@ -23,6 +23,8 @@ import {
   Video,
   Link2,
   StickyNote,
+  ArrowRight,
+  Lock,
 } from 'lucide-react';
 import { DeepLink, SupportedPlatform } from '../types/deepLink';
 import { getPlatformName } from '../lib/deepLinkEngine';
@@ -31,6 +33,7 @@ interface LinksTableProps {
   links: DeepLink[];
   folders: string[];
   customBaseUrl?: string;
+  isPro?: boolean;
   onOpenCreateModal: (preselectedFolder?: string) => void;
   onCreateFolder: (name: string) => Promise<void> | void;
   onRenameFolder: (oldName: string, newName: string) => Promise<void> | void;
@@ -151,6 +154,7 @@ export const LinksTable: React.FC<LinksTableProps> = ({
   links,
   folders,
   customBaseUrl,
+  isPro = true,
   onOpenCreateModal,
   onCreateFolder,
   onRenameFolder,
@@ -766,50 +770,282 @@ export const LinksTable: React.FC<LinksTableProps> = ({
           </div>
 
           {filteredLinks.length === 0 ? (
-            <div className="p-10 sm:p-12 text-center space-y-3">
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-violet-100 to-fuchsia-100 dark:from-violet-500/20 dark:to-fuchsia-500/20 text-violet-600 dark:text-violet-300 flex items-center justify-center mx-auto">
-                <FolderOpen className="w-5 h-5" />
-              </div>
-              <div className="space-y-1">
-                <p className="text-sm font-semibold text-slate-900 dark:text-white">
-                  {search.trim()
-                    ? 'Nessun risultato per la tua ricerca'
-                    : activeSpecificFolder
-                    ? `La cartella "${activeSpecificFolder}" è ancora vuota`
-                    : folderFilter === '__none__'
-                    ? 'Tutti i tuoi link sono organizzati in cartelle'
-                    : 'Non hai ancora creato nessun deep link'}
-                </p>
-                <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
-                  {search.trim()
-                    ? 'Prova con un altro termine oppure azzera il filtro di ricerca.'
-                    : activeSpecificFolder
-                    ? 'Crea un nuovo link per salvarlo subito dentro questa cartella, oppure modifica un link esistente.'
-                    : 'Crea il tuo primo deep link per iniziare a monitorare click e aperture in app.'}
-                </p>
-              </div>
-              <div className="pt-1 flex items-center justify-center gap-2">
-                {search.trim() ? (
+            links.length === 0 && !search.trim() && !activeSpecificFolder && folderFilter === 'all' ? (
+              <div className="px-6 py-12 sm:px-10 sm:py-16 text-center flex flex-col items-center justify-center space-y-6">
+                {/* Animated SmartJump Launch Sticker (SVG + CSS compositor animations) */}
+                <div className="relative w-52 h-44 flex items-center justify-center select-none" aria-hidden="true">
+                  <svg
+                    viewBox="0 0 240 200"
+                    className="w-full h-full overflow-visible"
+                    fill="none"
+                    xmlns="http://www.w3.org/2000/svg"
+                  >
+                    <defs>
+                      <linearGradient id="sjStickerBg" x1="20" y1="20" x2="220" y2="180" gradientUnits="userSpaceOnUse">
+                        <stop offset="0%" stopColor="#8b5cf6" stopOpacity="0.18" />
+                        <stop offset="50%" stopColor="#ec4899" stopOpacity="0.14" />
+                        <stop offset="100%" stopColor="#f59e0b" stopOpacity="0.16" />
+                      </linearGradient>
+                      <linearGradient id="sjPhoneGrad" x1="82" y1="36" x2="158" y2="168" gradientUnits="userSpaceOnUse">
+                        <stop offset="0%" stopColor="#7c3aed" />
+                        <stop offset="55%" stopColor="#db2777" />
+                        <stop offset="100%" stopColor="#f59e0b" />
+                      </linearGradient>
+                      <linearGradient id="sjArrowGrad" x1="120" y1="12" x2="120" y2="96" gradientUnits="userSpaceOnUse">
+                        <stop offset="0%" stopColor="#f59e0b" />
+                        <stop offset="50%" stopColor="#ec4899" />
+                        <stop offset="100%" stopColor="#7c3aed" />
+                      </linearGradient>
+                    </defs>
+
+                    {/* Soft Expanding Halo Rings */}
+                    <circle
+                      cx="120"
+                      cy="104"
+                      r="64"
+                      fill="url(#sjStickerBg)"
+                      className="sj-animate-ring"
+                    />
+                    <circle
+                      cx="120"
+                      cy="104"
+                      r="56"
+                      stroke="#a855f7"
+                      strokeOpacity="0.22"
+                      strokeWidth="1.5"
+                      strokeDasharray="6 6"
+                    />
+
+                    {/* Central Floating Smartphone Card */}
+                    <g className="sj-animate-float">
+                      <rect
+                        x="82"
+                        y="42"
+                        width="76"
+                        height="122"
+                        rx="20"
+                        fill="url(#sjPhoneGrad)"
+                        opacity="0.16"
+                        transform="translate(0 6)"
+                      />
+                      <rect
+                        x="82"
+                        y="40"
+                        width="76"
+                        height="122"
+                        rx="20"
+                        className="fill-white dark:fill-slate-800 stroke-slate-200 dark:stroke-slate-700"
+                        strokeWidth="2.5"
+                      />
+                      {/* Top notch */}
+                      <rect x="108" y="49" width="24" height="4" rx="2" className="fill-slate-200 dark:fill-slate-700" />
+                      {/* Mini link card inside screen */}
+                      <rect x="93" y="64" width="54" height="18" rx="7" fill="url(#sjPhoneGrad)" opacity="0.15" />
+                      <rect x="100" y="71" width="28" height="4" rx="2" fill="#8b5cf6" />
+                      <circle cx="138" cy="73" r="3" fill="#ec4899" />
+                      {/* Mini lines inside screen */}
+                      <rect x="93" y="90" width="54" height="10" rx="5" className="fill-slate-100 dark:fill-slate-700/80" />
+                      <rect x="93" y="106" width="40" height="8" rx="4" className="fill-slate-100 dark:fill-slate-700/60" />
+                      {/* Bottom mini button inside phone */}
+                      <rect x="95" y="128" width="50" height="18" rx="9" fill="url(#sjPhoneGrad)" />
+                      <rect x="108" y="135" width="24" height="4" rx="2" fill="#ffffff" />
+                    </g>
+
+                    {/* Leaping SmartJump Bolt Sticker */}
+                    <g className="sj-animate-jump">
+                      <circle cx="120" cy="36" r="20" fill="url(#sjArrowGrad)" />
+                      <circle cx="120" cy="36" r="20" stroke="#ffffff" strokeWidth="3" className="dark:stroke-slate-900" />
+                      <path
+                        d="M122.5 25L113 37.5H120L117.5 47L127 34.5H120L122.5 25Z"
+                        fill="#ffffff"
+                      />
+                    </g>
+
+                    {/* Orbiting Sticker 1: YouTube / Video (Top Left) */}
+                    <g className="sj-animate-float-alt">
+                      <rect
+                        x="24"
+                        y="56"
+                        width="42"
+                        height="42"
+                        rx="14"
+                        className="fill-rose-50 dark:fill-rose-950/90 stroke-rose-200 dark:stroke-rose-500/40"
+                        strokeWidth="2"
+                      />
+                      <path d="M41 70L53 77L41 84V70Z" fill="#e11d48" />
+                    </g>
+
+                    {/* Orbiting Sticker 2: Shop / Amazon (Top Right) */}
+                    <g className="sj-animate-float-reverse">
+                      <rect
+                        x="174"
+                        y="64"
+                        width="42"
+                        height="42"
+                        rx="14"
+                        className="fill-amber-50 dark:fill-amber-950/90 stroke-amber-200 dark:stroke-amber-500/40"
+                        strokeWidth="2"
+                      />
+                      <path
+                        d="M187 82H203L201.5 96H188.5L187 82Z"
+                        stroke="#d97706"
+                        strokeWidth="2.2"
+                        strokeLinejoin="round"
+                      />
+                      <path
+                        d="M191 82V79C191 76.8 192.8 75 195 75C197.2 75 199 76.8 199 79V82"
+                        stroke="#d97706"
+                        strokeWidth="2.2"
+                        strokeLinecap="round"
+                      />
+                    </g>
+
+                    {/* Orbiting Sticker 3: Spotify / Audio (Bottom Left) */}
+                    <g className="sj-animate-float-reverse">
+                      <rect
+                        x="32"
+                        y="128"
+                        width="38"
+                        height="38"
+                        rx="13"
+                        className="fill-emerald-50 dark:fill-emerald-950/90 stroke-emerald-200 dark:stroke-emerald-500/40"
+                        strokeWidth="2"
+                      />
+                      <path
+                        d="M46 152V140L56 138V150"
+                        stroke="#059669"
+                        strokeWidth="2.2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                      <circle cx="44" cy="153" r="2.6" fill="#059669" />
+                      <circle cx="54" cy="151" r="2.6" fill="#059669" />
+                    </g>
+
+                    {/* Small Sparkle Accents */}
+                    <path d="M184 36L186.5 41.5L192 44L186.5 46.5L184 52L181.5 46.5L176 44L181.5 41.5L184 36Z" fill="#f59e0b" />
+                    <path d="M56 32L57.8 36.2L62 38L57.8 39.8L56 44L54.2 39.8L50 38L54.2 36.2L56 32Z" fill="#8b5cf6" />
+                    <circle cx="192" cy="142" r="4" fill="#ec4899" opacity="0.7" />
+                  </svg>
+                </div>
+
+                {/* Headline & Friendly Copy */}
+                <div className="space-y-2 max-w-md mx-auto">
+                  <h3 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+                    Crea il tuo primo Deep Link!
+                  </h3>
+                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                    Il tuo account è vuoto e pronto a partire. Incolla un link di YouTube, Amazon, Spotify o del tuo sito per aprirlo subito nell&apos;app nativa da Instagram e TikTok.
+                  </p>
+                </div>
+
+                {/* Large Prominent Primary CTA */}
+                <div className="space-y-2.5">
                   <button
                     type="button"
-                    onClick={() => setSearch('')}
-                    className="min-h-[40px] px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl cursor-pointer transition-colors"
+                    onClick={() => onOpenCreateModal()}
+                    className="min-h-[54px] px-8 py-3.5 text-sm sm:text-base font-bold text-white bg-gradient-to-r from-violet-600 via-fuchsia-600 to-pink-600 hover:opacity-95 rounded-2xl shadow-xl shadow-violet-600/25 hover:scale-[1.02] transition-all inline-flex items-center justify-center gap-2.5 cursor-pointer"
                   >
-                    Pulisci ricerca
+                    <Plus className="w-5 h-5" />
+                    <span>Crea il tuo primo Deep Link</span>
+                    <ArrowRight className="w-4 h-4" />
                   </button>
-                ) : (
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {isPro
+                      ? 'Piano PRO attivo · Crea deep link illimitati con statistiche complete'
+                      : 'Piano Free attivo · Puoi creare fino a 3 deep link gratuiti'}
+                  </p>
+                </div>
+
+                {/* Quick-Start Idea Tiles */}
+                <div className="w-full max-w-xl pt-2 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <button
                     type="button"
-                    onClick={() => onOpenCreateModal(activeSpecificFolder)}
-                    className="min-h-[40px] px-4 py-2 text-xs font-semibold text-white bg-gradient-to-r from-violet-600 to-fuchsia-600 hover:from-violet-500 hover:to-fuchsia-500 rounded-xl shadow-sm shadow-violet-600/20 cursor-pointer transition-all"
+                    onClick={() => onOpenCreateModal()}
+                    className="p-3 rounded-xl bg-slate-50 hover:bg-rose-50/70 dark:bg-slate-950/60 dark:hover:bg-rose-950/25 border border-slate-200/80 hover:border-rose-200 dark:border-slate-800 dark:hover:border-rose-500/30 text-left transition-colors cursor-pointer flex items-center gap-2.5"
                   >
-                    {activeSpecificFolder
-                      ? `Crea link in "${activeSpecificFolder}"`
-                      : 'Crea un Nuovo Link'}
+                    <div className="w-8 h-8 rounded-lg bg-rose-100 dark:bg-rose-500/20 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                      <Play className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-900 dark:text-white truncate">Video YouTube</div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">Apri l&apos;app YouTube</div>
+                    </div>
                   </button>
-                )}
+
+                  <button
+                    type="button"
+                    onClick={() => onOpenCreateModal()}
+                    className="p-3 rounded-xl bg-slate-50 hover:bg-amber-50/70 dark:bg-slate-950/60 dark:hover:bg-amber-950/25 border border-slate-200/80 hover:border-amber-200 dark:border-slate-800 dark:hover:border-amber-500/30 text-left transition-colors cursor-pointer flex items-center gap-2.5"
+                  >
+                    <div className="w-8 h-8 rounded-lg bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0">
+                      <ShoppingBag className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-900 dark:text-white truncate">Amazon &amp; Shop</div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">Carrello diretto</div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onOpenCreateModal()}
+                    className="p-3 rounded-xl bg-slate-50 hover:bg-violet-50/70 dark:bg-slate-950/60 dark:hover:bg-violet-950/25 border border-slate-200/80 hover:border-violet-200 dark:border-slate-800 dark:hover:border-violet-500/30 text-left transition-colors cursor-pointer flex items-center gap-2.5"
+                  >
+                    <div className="w-8 h-8 rounded-lg bg-violet-100 dark:bg-violet-500/20 text-violet-700 dark:text-violet-300 flex items-center justify-center shrink-0">
+                      <Globe className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-900 dark:text-white truncate">Sito &amp; Offerte</div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">Apri Safari/Chrome</div>
+                    </div>
+                  </button>
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="p-10 sm:p-12 text-center space-y-3">
+                <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-violet-100 to-fuchsia-100 dark:from-violet-500/20 dark:to-fuchsia-500/20 text-violet-600 dark:text-violet-300 flex items-center justify-center mx-auto">
+                  <FolderOpen className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                    {search.trim()
+                      ? 'Nessun risultato per la tua ricerca'
+                      : activeSpecificFolder
+                      ? `La cartella "${activeSpecificFolder}" è ancora vuota`
+                      : 'Tutti i tuoi link sono organizzati in cartelle'}
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
+                    {search.trim()
+                      ? 'Prova con un altro termine oppure azzera il filtro di ricerca.'
+                      : activeSpecificFolder
+                      ? 'Crea un nuovo link per salvarlo subito dentro questa cartella, oppure modifica un link esistente.'
+                      : 'Crea un nuovo deep link oppure seleziona una delle tue cartelle.'}
+                  </p>
+                </div>
+                <div className="pt-1 flex items-center justify-center gap-2">
+                  {search.trim() ? (
+                    <button
+                      type="button"
+                      onClick={() => setSearch('')}
+                      className="min-h-[40px] px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl cursor-pointer transition-colors"
+                    >
+                      Pulisci ricerca
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onOpenCreateModal(activeSpecificFolder)}
+                      className="min-h-[40px] px-4 py-2 text-xs font-semibold text-white bg-gradient-to-r from-violet-600 to-fuchsia-600 hover:from-violet-500 hover:to-fuchsia-500 rounded-xl shadow-sm shadow-violet-600/20 cursor-pointer transition-all"
+                    >
+                      {activeSpecificFolder
+                        ? `Crea link in "${activeSpecificFolder}"`
+                        : 'Crea un Nuovo Link'}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )
           ) : (
             <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
               {filteredLinks.map((link) => {
@@ -1019,27 +1255,36 @@ export const LinksTable: React.FC<LinksTableProps> = ({
                         type="button"
                         onClick={() => onOpenStatsModal(link)}
                         className="flex items-center gap-3.5 bg-gradient-to-br from-violet-50/75 via-white to-emerald-50/60 hover:from-violet-100/75 hover:to-emerald-100/60 dark:from-violet-950/35 dark:via-slate-900 dark:to-emerald-950/25 dark:hover:from-violet-950/60 dark:hover:to-emerald-950/40 px-3.5 py-2 rounded-xl border border-violet-200/70 dark:border-violet-500/20 hover:border-violet-300 dark:hover:border-violet-400/40 transition-all cursor-pointer group text-left"
-                        title="Visualizza statistiche dettagliate del link"
+                        title={
+                          isPro
+                            ? 'Visualizza statistiche dettagliate del link'
+                            : 'Statistiche complete disponibili nel Piano PRO'
+                        }
                       >
                         <div className="text-center">
                           <div className="text-sm font-bold text-violet-900 dark:text-violet-200 group-hover:text-violet-700 dark:group-hover:text-white leading-tight font-mono tabular-nums transition-colors">
-                            {clicks}
+                            {isPro ? clicks : 'PRO'}
                           </div>
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                            Click
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center justify-center gap-0.5">
+                            {!isPro && <Lock className="w-2.5 h-2.5 text-pink-500" />}
+                            <span>{isPro ? 'Click' : 'Analytics'}</span>
                           </div>
                         </div>
 
-                        <div className="w-px h-6 bg-slate-200/90 dark:bg-slate-700/80" />
+                        {isPro && (
+                          <>
+                            <div className="w-px h-6 bg-slate-200/90 dark:bg-slate-700/80" />
 
-                        <div className="text-center">
-                          <div className="text-xs font-bold text-emerald-700 dark:text-emerald-400 leading-tight font-mono tabular-nums">
-                            {breakoutRate}%
-                          </div>
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                            Bypass
-                          </div>
-                        </div>
+                            <div className="text-center">
+                              <div className="text-xs font-bold text-emerald-700 dark:text-emerald-400 leading-tight font-mono tabular-nums">
+                                {breakoutRate}%
+                              </div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                Bypass
+                              </div>
+                            </div>
+                          </>
+                        )}
                       </button>
 
                       {/* Action buttons */}
@@ -1048,10 +1293,10 @@ export const LinksTable: React.FC<LinksTableProps> = ({
                           type="button"
                           onClick={() => onOpenStatsModal(link)}
                           className="min-h-[36px] min-w-[36px] flex items-center justify-center text-violet-600 dark:text-violet-400 hover:text-violet-800 dark:hover:text-violet-200 rounded-lg hover:bg-violet-100/70 dark:hover:bg-violet-500/20 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
-                          title="Visualizza statistiche dettagliate"
+                          title={isPro ? 'Visualizza statistiche dettagliate' : 'Sblocca Analytics (Piano PRO)'}
                           aria-label={`Statistiche di ${link.title}`}
                         >
-                          <BarChart2 className="w-4 h-4" />
+                          {isPro ? <BarChart2 className="w-4 h-4" /> : <Lock className="w-4 h-4 text-pink-500 dark:text-pink-400" />}
                         </button>
 
                         <button

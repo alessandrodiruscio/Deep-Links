@@ -62,3 +62,91 @@
 .animate-marquee-reverse:hover {
   animation-play-state: paused;
 }
+
+/* Empty-state animated sticker keyframes (compositor-only: transform & opacity) */
+@keyframes sj-float {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-7px);
+  }
+}
+
+@keyframes sj-float-alt {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-9px) rotate(4deg);
+  }
+}
+
+@keyframes sj-float-reverse {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(7px) rotate(-4deg);
+  }
+}
+
+@keyframes sj-jump-arc {
+  0%, 100% {
+    transform: translate(0px, 0px) scale(1);
+  }
+  45% {
+    transform: translate(3px, -8px) scale(1.05);
+  }
+  70% {
+    transform: translate(1px, -3px) scale(1.02);
+  }
+}
+
+@keyframes sj-ring-expand {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.45;
+  }
+  70% {
+    transform: scale(1.12);
+    opacity: 0.08;
+  }
+  100% {
+    transform: scale(1.16);
+    opacity: 0;
+  }
+}
+
+.sj-animate-float {
+  animation: sj-float 3.8s ease-in-out infinite;
+}
+
+.sj-animate-float-alt {
+  animation: sj-float-alt 4.4s ease-in-out infinite;
+}
+
+.sj-animate-float-reverse {
+  animation: sj-float-reverse 4.8s ease-in-out infinite;
+}
+
+.sj-animate-jump {
+  animation: sj-jump-arc 2.8s cubic-bezier(0.34, 1.56, 0.64, 1) infinite;
+}
+
+.sj-animate-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: sj-ring-expand 3.2s ease-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sj-animate-float,
+  .sj-animate-float-alt,
+  .sj-animate-float-reverse,
+  .sj-animate-jump,
+  .sj-animate-ring {
+    animation: none !important;
+  }
+}
+

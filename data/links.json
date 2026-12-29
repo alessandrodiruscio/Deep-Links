@@ -1,5 +1,36 @@
 [
   {
+    "id": "link_1798536339832",
+    "slug": "instagram-content-planner",
+    "originalUrl": "https://www.alessandrodiruscio.com/instagram-content-planner/",
+    "platform": "generic",
+    "targetMode": "smart",
+    "title": "Instagram Content Planner",
+    "folder": "Prodotti a pagamanto",
+    "project": "Prodotti a pagamanto",
+    "notes": "",
+    "description": "",
+    "imageUrl": "",
+    "createdAt": "2026-12-29T11:31:22.357Z",
+    "updatedAt": "2026-12-29T11:31:22.357Z",
+    "clicks": 0,
+    "stats": {
+      "iosClicks": 0,
+      "androidClicks": 0,
+      "desktopClicks": 0,
+      "inAppBreaks": {
+        "instagram": 0,
+        "tiktok": 0,
+        "facebook": 0,
+        "whatsapp": 0,
+        "other": 0
+      },
+      "appOpens": 0,
+      "browserEscapes": 0
+    },
+    "userId": ""
+  },
+  {
     "id": "link_1798544551794",
     "slug": "diretto-strumenti-ia",
     "originalUrl": "https://drive.google.com/open?id=1xY2q-vnKT6DZAfl0SemgQ70Yd0uhYL0t&usp=drive_fs",
@@ -243,7 +274,7 @@
     "description": "",
     "imageUrl": "",
     "userId": "usr_admin",
-    "clicks": 86,
+    "clicks": 87,
     "stats": {
       "iosClicks": 0,
       "androidClicks": 0,
@@ -384,11 +415,11 @@
     "description": "",
     "imageUrl": "",
     "userId": "usr_admin",
-    "clicks": 171,
+    "clicks": 172,
     "stats": {
       "iosClicks": 0,
       "androidClicks": 0,
-      "desktopClicks": 0,
+      "desktopClicks": 1,
       "inAppBreaks": {
         "instagram": 0,
         "tiktok": 0,
@@ -497,7 +528,7 @@
     "project": "Sito Web",
     "description": "",
     "imageUrl": "",
-    "clicks": 218,
+    "clicks": 219,
     "stats": {
       "iosClicks": 0,
       "androidClicks": 0,
@@ -1144,7 +1175,7 @@
     "description": "",
     "imageUrl": "",
     "userId": "usr_admin",
-    "clicks": 312,
+    "clicks": 313,
     "stats": {
       "iosClicks": 0,
       "androidClicks": 0,

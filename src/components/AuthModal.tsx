@@ -378,7 +378,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               <div className="p-3 bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800/40 rounded-xl text-xs text-emerald-800 dark:text-emerald-300 flex items-center space-x-2">
                 <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
                 <span>
-                  Il piano Free include <strong>5 link attivi</strong> per sempre senza carta di credito.
+                  Il piano Free include <strong>3 link attivi</strong> per sempre senza carta di credito.
                 </span>
               </div>
             )}

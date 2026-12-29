@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Plus, User, LogOut, Zap, Shield, ChevronDown, Sun, Moon } from 'lucide-react';
+import { Plus, LogOut, Zap, Shield, ChevronDown, Sun, Moon, Lock } from 'lucide-react';
 import { UserProfile } from '../types/deepLink';
 import { useTheme } from '../context/ThemeContext';
 import { SmartJumpLogo } from './SmartJumpLogo';
@@ -10,6 +10,7 @@ interface HeaderProps {
   onLogoClick?: () => void;
   onOpenCreateModal: () => void;
   currentUser: UserProfile | null;
+  activeLinkCount?: number;
   onOpenAuth: (mode?: 'login' | 'register') => void;
   onOpenUpgrade: () => void;
   onLogout: () => void;
@@ -21,6 +22,7 @@ export const Header: React.FC<HeaderProps> = ({
   onLogoClick,
   onOpenCreateModal,
   currentUser,
+  activeLinkCount,
   onOpenAuth,
   onOpenUpgrade,
   onLogout,
@@ -29,6 +31,9 @@ export const Header: React.FC<HeaderProps> = ({
   const { theme, toggleTheme } = useTheme();
 
   const isPro = currentUser?.plan === 'pro';
+  const freeMaxLinks = 3;
+  const displayedLinkCount =
+    typeof activeLinkCount === 'number' ? activeLinkCount : currentUser?.currentLinkCount || 0;
 
   const handleLogoClick = () => {
     if (onLogoClick) onLogoClick();
@@ -58,7 +63,7 @@ export const Header: React.FC<HeaderProps> = ({
                     : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
                 }`}
               >
-                {isPro ? '⭐ PRO' : `Free: ${currentUser.currentLinkCount || 0}/5`}
+                {isPro ? '⭐ PRO' : `Free: ${displayedLinkCount}/${freeMaxLinks}`}
               </span>
             )}
           </div>
@@ -78,13 +83,16 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
               <button
                 onClick={() => onTabChange('analytics')}
-                className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
                   currentTab === 'analytics'
                     ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white font-semibold shadow-sm'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-900'
                 }`}
               >
-                Statistiche & Click
+                <span>Statistiche & Click</span>
+                {!isPro && (
+                  <Lock className="w-3 h-3 text-pink-500 dark:text-pink-400" aria-label="Solo PRO" />
+                )}
               </button>
             </nav>
           )}
@@ -157,7 +165,9 @@ export const Header: React.FC<HeaderProps> = ({
                       <div className="text-slate-500 dark:text-slate-400 truncate">{currentUser.email}</div>
                       <div className="mt-1 flex items-center gap-1 text-[11px] font-medium text-pink-600 dark:text-pink-400">
                         <Shield className="w-3 h-3" />
-                        <span>Piano: {isPro ? 'PRO (Illimitato)' : `Free (${currentUser.currentLinkCount || 0}/5)`}</span>
+                        <span>
+                          Piano: {isPro ? 'PRO (Illimitato)' : `Free (${displayedLinkCount}/${freeMaxLinks})`}
+                        </span>
                       </div>
                     </div>
 
@@ -216,13 +226,14 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
             <button
               onClick={() => onTabChange('analytics')}
-              className={`px-3 py-1 text-xs font-medium rounded-md whitespace-nowrap cursor-pointer ${
+              className={`inline-flex items-center gap-1 px-3 py-1 text-xs font-medium rounded-md whitespace-nowrap cursor-pointer ${
                 currentTab === 'analytics'
                   ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white font-semibold'
                   : 'text-slate-600 dark:text-slate-400'
               }`}
             >
-              Statistiche
+              <span>Statistiche</span>
+              {!isPro && <Lock className="w-3 h-3 text-pink-500 dark:text-pink-400" />}
             </button>
             {!isPro && (
               <button

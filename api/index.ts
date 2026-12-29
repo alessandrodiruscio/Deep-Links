@@ -497,7 +497,7 @@ async function ensureMySQLTableExists(): Promise<boolean> {
         name VARCHAR(128) DEFAULT '',
         plan VARCHAR(32) NOT NULL DEFAULT 'free',
         status VARCHAR(32) NOT NULL DEFAULT 'active',
-        max_links INT NOT NULL DEFAULT 5,
+        max_links INT NOT NULL DEFAULT 3,
         samcart_order_id VARCHAR(128) DEFAULT '',
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
@@ -597,7 +597,11 @@ async function getAuthUser(req: any): Promise<any | null> {
         [decoded.userId]
       );
       if (Array.isArray(rows) && rows.length > 0) {
-        return rows[0];
+        const row = rows[0];
+        return {
+          ...row,
+          max_links: row.plan === 'pro' ? 999999 : Math.min(Number(row.max_links || 3), 3),
+        };
       }
     }
     return {
@@ -606,7 +610,7 @@ async function getAuthUser(req: any): Promise<any | null> {
       name: decoded.name || '',
       plan: decoded.plan || 'free',
       status: 'active',
-      max_links: decoded.plan === 'pro' ? 999999 : 5,
+      max_links: decoded.plan === 'pro' ? 999999 : 3,
     };
   } catch (err) {
     return null;
@@ -1527,7 +1531,7 @@ export default async function handler(req: any, res: any) {
         const newUserId = `usr_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
         const isOwner = cleanEmail === 'alessandro.diruscio@gmail.com';
         const plan = isOwner ? 'pro' : 'free';
-        const maxLinks = isOwner ? 999999 : 5;
+        const maxLinks = isOwner ? 999999 : 3;
 
         await mysqlPool.query(
           'INSERT INTO users (id, email, password_hash, name, plan, status, max_links) VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -1559,7 +1563,7 @@ export default async function handler(req: any, res: any) {
       });
       return res.status(201).json({
         token,
-        user: { id: 'usr_local', email: cleanEmail, name: name || '', plan: 'free', status: 'active', maxLinks: 5, currentLinkCount: 0 },
+        user: { id: 'usr_local', email: cleanEmail, name: name || '', plan: 'free', status: 'active', maxLinks: 3, currentLinkCount: 0 },
       });
     } catch (err: any) {
       console.error('Registration error in api/index.ts:', err);
@@ -1612,7 +1616,7 @@ export default async function handler(req: any, res: any) {
             name: user.name,
             plan: user.plan,
             status: user.status,
-            maxLinks: Number(user.max_links || 5),
+            maxLinks: user.plan === 'pro' ? 999999 : Math.min(Number(user.max_links || 3), 3),
             currentLinkCount,
           },
         });
@@ -1656,7 +1660,7 @@ export default async function handler(req: any, res: any) {
       name: authUser.name,
       plan: authUser.plan,
       status: authUser.status,
-      maxLinks: Number(authUser.max_links || 5),
+      maxLinks: authUser.plan === 'pro' ? 999999 : Math.min(Number(authUser.max_links || 3), 3),
       currentLinkCount,
       billingProvider: authUser.billing_provider || '',
       billingInterval: authUser.billing_interval || '',
@@ -1816,7 +1820,7 @@ export default async function handler(req: any, res: any) {
           name: record.name,
           plan: record.plan,
           status: record.status,
-          maxLinks: Number(record.max_links || 5),
+          maxLinks: record.plan === 'pro' ? 999999 : Math.min(Number(record.max_links || 3), 3),
           currentLinkCount,
         },
       });
@@ -2125,7 +2129,7 @@ export default async function handler(req: any, res: any) {
         await ensureMySQLTableExists();
         if (subId) {
           await mysqlPool.query(
-            `UPDATE users SET plan = 'free', status = 'canceled', max_links = 5, updated_at = CURRENT_TIMESTAMP
+            `UPDATE users SET plan = 'free', status = 'canceled', max_links = 3, updated_at = CURRENT_TIMESTAMP
              WHERE stripe_subscription_id = ? OR (stripe_customer_id != '' AND stripe_customer_id = ?)`,
             [subId, customerId]
           );
@@ -2546,6 +2550,7 @@ export default async function handler(req: any, res: any) {
 
     const authUser = await getAuthUser(req);
     if (authUser && authUser.plan === 'free') {
+      const freeLimit = Math.min(Number(authUser.max_links || 3), 3);
       let count = 0;
       if (mysqlPool) {
         try {
@@ -2556,11 +2561,11 @@ export default async function handler(req: any, res: any) {
           count = c[0]?.count || 0;
         } catch {}
       }
-      if (count >= authUser.max_links) {
+      if (count >= freeLimit) {
         return res.status(403).json({
-          error: `Hai raggiunto il limite di ${authUser.max_links} link del piano Free. Passa a PRO per creare link illimitati!`,
+          error: `Hai raggiunto il limite di ${freeLimit} link del piano Free. Passa a PRO per creare link illimitati e sbloccare le statistiche!`,
           upgradeRequired: true,
-          limit: authUser.max_links,
+          limit: freeLimit,
           current: count,
         });
       }

@@ -14,6 +14,7 @@ import { LinkStatsModal } from './components/LinkStatsModal';
 import { AuthModal, AuthModalMode } from './components/AuthModal';
 import { CheckoutPage, BillingInterval, CheckoutReturnState } from './components/CheckoutPage';
 import { LandingPage } from './components/LandingPage';
+import { WelcomeOnboardingWidget } from './components/WelcomeOnboardingWidget';
 import { PREDEFINED_SAMPLE_SLUGS } from './lib/sampleLinks';
 import { DeepLink, UserProfile } from './types/deepLink';
 import { detectPlatform, slugify } from './lib/deepLinkEngine';
@@ -128,6 +129,23 @@ function AppInner() {
   const [checkoutReturnState, setCheckoutReturnState] = useState<CheckoutReturnState>({ status: 'idle' });
   const [authModalMode, setAuthModalMode] = useState<AuthModalMode>('login');
   const [pendingResetToken, setPendingResetToken] = useState<string>('');
+  const [welcomeDismissed, setWelcomeDismissed] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !currentUser?.id) {
+      setWelcomeDismissed(false);
+      return;
+    }
+    const key = `smartjump_welcome_dismissed_${currentUser.id}`;
+    setWelcomeDismissed(localStorage.getItem(key) === '1');
+  }, [currentUser?.id]);
+
+  const handleDismissWelcome = () => {
+    setWelcomeDismissed(true);
+    if (typeof window !== 'undefined' && currentUser?.id) {
+      localStorage.setItem(`smartjump_welcome_dismissed_${currentUser.id}`, '1');
+    }
+  };
 
   const openCheckout = (interval: BillingInterval = 'annual') => {
     setCheckoutInterval(interval);
@@ -518,12 +536,11 @@ function AppInner() {
   }, [currentTab]);
 
   const handleSaveLink = async (linkData: Partial<DeepLink>) => {
-    const isPro = currentUser?.plan === 'pro';
-
-    // Check Free limit on client side as an early check
+    // Check Free limit (max 3 links) on client side as an early check
     if (currentUser && currentUser.plan === 'free' && !editingLink) {
+      const effectiveFreeLimit = Math.min(currentUser.maxLinks || 3, 3);
       const activeCount = links.length;
-      if (activeCount >= currentUser.maxLinks) {
+      if (activeCount >= effectiveFreeLimit) {
         setIsCreateModalOpen(false);
         openCheckout('annual');
         return;
@@ -694,7 +711,9 @@ function AppInner() {
   };
 
   const isPro = currentUser?.plan === 'pro';
-  const isFreeAtLimit = currentUser && currentUser.plan === 'free' && links.length >= currentUser.maxLinks;
+  const freeMaxLinks = 3;
+  const isFreeAtLimit = Boolean(currentUser && currentUser.plan === 'free' && links.length >= freeMaxLinks);
+  const hasAnyNotes = links.some((l) => Boolean(l.notes?.trim()));
 
   const allUserFolders = Array.from(
     new Map(
@@ -736,6 +755,7 @@ function AppInner() {
           setIsCreateModalOpen(true);
         }}
         currentUser={currentUser}
+        activeLinkCount={links.length}
         onOpenAuth={(mode?: 'login' | 'register') => {
           setAuthModalMode(mode || 'login');
           setIsAuthModalOpen(true);
@@ -805,10 +825,10 @@ function AppInner() {
                   </div>
                   <div>
                     <div className="font-bold text-slate-900 dark:text-white text-sm">
-                      Limite del Piano Free Raggiunto ({links.length}/5 link attivi)
+                      Limite del Piano Free Raggiunto ({links.length}/{freeMaxLinks} link attivi)
                     </div>
                     <div className="text-amber-800 dark:text-amber-300/90 text-xs">
-                      Hai raggiunto il limite massimo del piano gratuito. Passa a PRO (10 €/mese o 100 €/anno) per link illimitati!
+                      Hai raggiunto il limite massimo di {freeMaxLinks} link del piano gratuito. Passa a PRO (10 €/mese o 100 €/anno) per link illimitati e statistiche complete!
                     </div>
                   </div>
                 </div>
@@ -823,45 +843,81 @@ function AppInner() {
             )}
 
             {currentTab === 'links' && (
-              <LinksTable
-                links={links}
-                folders={allUserFolders}
-                customBaseUrl={customBaseUrl}
-                onOpenCreateModal={(preselectedFolder?: string) => {
-                  if (isFreeAtLimit) {
-                    openCheckout('annual');
-                    return;
-                  }
-                  setEditingLink(null);
-                  setDefaultFolderForNewLink(preselectedFolder || '');
-                  setIsCreateModalOpen(true);
-                }}
-                onCreateFolder={handleCreateFolder}
-                onRenameFolder={handleRenameFolder}
-                onDeleteFolder={handleDeleteFolder}
-                onEditLink={(link) => {
-                  setEditingLink(link);
-                  setDefaultFolderForNewLink('');
-                  setIsCreateModalOpen(true);
-                }}
-                onUpdateLinkNotes={handleUpdateLinkNotes}
-                onDeleteLink={handleDeleteLink}
-                onOpenQrModal={handleOpenQrModal}
-                onOpenStatsModal={(link) => {
-                  setStatsModalLink(link);
-                  fetchLinks();
-                }}
-              />
+              <>
+                {!welcomeDismissed && currentUser && (
+                  <WelcomeOnboardingWidget
+                    user={currentUser}
+                    linkCount={links.length}
+                    folderCount={allUserFolders.length}
+                    hasNotes={hasAnyNotes}
+                    isPro={isPro}
+                    onCreateFirstLink={() => {
+                      if (isFreeAtLimit) {
+                        openCheckout('annual');
+                        return;
+                      }
+                      setEditingLink(null);
+                      setDefaultFolderForNewLink('');
+                      setIsCreateModalOpen(true);
+                    }}
+                    onOpenAnalytics={() => setCurrentTab('analytics')}
+                    onOpenFirstQr={links[0] ? () => handleOpenQrModal(links[0]) : undefined}
+                    onDismiss={handleDismissWelcome}
+                  />
+                )}
+
+                <LinksTable
+                  links={links}
+                  folders={allUserFolders}
+                  customBaseUrl={customBaseUrl}
+                  isPro={isPro}
+                  onOpenCreateModal={(preselectedFolder?: string) => {
+                    if (isFreeAtLimit) {
+                      openCheckout('annual');
+                      return;
+                    }
+                    setEditingLink(null);
+                    setDefaultFolderForNewLink(preselectedFolder || '');
+                    setIsCreateModalOpen(true);
+                  }}
+                  onCreateFolder={handleCreateFolder}
+                  onRenameFolder={handleRenameFolder}
+                  onDeleteFolder={handleDeleteFolder}
+                  onEditLink={(link) => {
+                    setEditingLink(link);
+                    setDefaultFolderForNewLink('');
+                    setIsCreateModalOpen(true);
+                  }}
+                  onUpdateLinkNotes={handleUpdateLinkNotes}
+                  onDeleteLink={handleDeleteLink}
+                  onOpenQrModal={handleOpenQrModal}
+                  onOpenStatsModal={(link) => {
+                    if (!isPro) {
+                      setCurrentTab('analytics');
+                      return;
+                    }
+                    setStatsModalLink(link);
+                    fetchLinks();
+                  }}
+                />
+              </>
             )}
 
             {currentTab === 'analytics' && (
               <AnalyticsView
                 links={links}
+                isPro={isPro}
                 onOpenLinkStats={(link) => {
+                  if (!isPro) {
+                    openCheckout('annual');
+                    return;
+                  }
                   setStatsModalLink(link);
                   fetchLinks();
                 }}
                 onRefresh={() => fetchLinks()}
+                onOpenUpgrade={(interval) => openCheckout(interval || 'annual')}
+                onBackToLinks={() => setCurrentTab('links')}
               />
             )}
           </>

@@ -7,26 +7,107 @@ import {
   PiggyBank,
   Users,
   BarChart2,
-  Filter,
-  ExternalLink,
-  Folder,
-  ArrowUpRight,
   Search,
   RefreshCw,
+  Lock,
+  Check,
+  ArrowLeft,
+  Sparkles,
 } from 'lucide-react';
 import { DeepLink, SupportedPlatform } from '../types/deepLink';
 import { getPlatformName } from '../lib/deepLinkEngine';
 
 interface AnalyticsViewProps {
   links: DeepLink[];
+  isPro?: boolean;
   onOpenLinkStats?: (link: DeepLink) => void;
   onRefresh?: () => Promise<void> | void;
+  onOpenUpgrade?: (interval?: 'monthly' | 'annual') => void;
+  onBackToLinks?: () => void;
 }
 
-export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ links, onOpenLinkStats, onRefresh }) => {
+const PREVIEW_LINKS: DeepLink[] = [
+  {
+    id: 'preview_1',
+    slug: 'offerta-youtube',
+    originalUrl: 'https://youtube.com/watch?v=example',
+    platform: 'youtube',
+    targetMode: 'smart',
+    title: 'Nuovo Video YouTube — Recensione Completa',
+    description: '',
+    folder: 'YouTube',
+    project: 'YouTube',
+    createdAt: '',
+    updatedAt: '',
+    clicks: 642,
+    stats: {
+      iosClicks: 398,
+      androidClicks: 210,
+      desktopClicks: 34,
+      inAppBreaks: { instagram: 360, tiktok: 174, facebook: 38, whatsapp: 52, other: 18 },
+      appOpens: 518,
+      browserEscapes: 78,
+    },
+  },
+  {
+    id: 'preview_2',
+    slug: 'amazon-kit-creator',
+    originalUrl: 'https://amazon.it/dp/B0EXAMPLE',
+    platform: 'amazon',
+    targetMode: 'smart',
+    title: 'Setup Creator Amazon — Offerta Lampo',
+    description: '',
+    folder: 'Affiliazioni',
+    project: 'Affiliazioni',
+    createdAt: '',
+    updatedAt: '',
+    clicks: 418,
+    stats: {
+      iosClicks: 265,
+      androidClicks: 132,
+      desktopClicks: 21,
+      inAppBreaks: { instagram: 245, tiktok: 96, facebook: 24, whatsapp: 41, other: 12 },
+      appOpens: 326,
+      browserEscapes: 58,
+    },
+  },
+  {
+    id: 'preview_3',
+    slug: 'podcast-spotify',
+    originalUrl: 'https://open.spotify.com/episode/example',
+    platform: 'spotify',
+    targetMode: 'smart',
+    title: 'Episodio Podcast — Strategia Social',
+    description: '',
+    folder: 'Audio',
+    project: 'Audio',
+    createdAt: '',
+    updatedAt: '',
+    clicks: 224,
+    stats: {
+      iosClicks: 148,
+      androidClicks: 64,
+      desktopClicks: 12,
+      inAppBreaks: { instagram: 132, tiktok: 54, facebook: 14, whatsapp: 19, other: 5 },
+      appOpens: 181,
+      browserEscapes: 26,
+    },
+  },
+];
+
+export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
+  links,
+  isPro = true,
+  onOpenLinkStats,
+  onRefresh,
+  onOpenUpgrade,
+  onBackToLinks,
+}) => {
   const [selectedLinkId, setSelectedLinkId] = useState<string>('all');
   const [tableSearch, setTableSearch] = useState<string>('');
   const [refreshing, setRefreshing] = useState<boolean>(false);
+
+  const displayLinks = isPro ? links : PREVIEW_LINKS;
 
   const handleRefresh = async () => {
     if (!onRefresh || refreshing) return;
@@ -38,8 +119,8 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ links, onOpenLinkS
     }
   };
 
-  const selectedLink = selectedLinkId !== 'all' ? links.find((l) => l.id === selectedLinkId) : null;
-  const activeLinks = selectedLink ? [selectedLink] : links;
+  const selectedLink = selectedLinkId !== 'all' ? displayLinks.find((l) => l.id === selectedLinkId) : null;
+  const activeLinks = selectedLink ? [selectedLink] : displayLinks;
 
   const totalClicks = activeLinks.reduce((acc, l) => acc + (l.clicks || 0), 0);
   const totalAppOpens = activeLinks.reduce((acc, l) => acc + (l.stats?.appOpens || 0), 0);
@@ -90,7 +171,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ links, onOpenLinkS
     }
   };
 
-  const filteredLinksForTable = links.filter((l) => {
+  const filteredLinksForTable = displayLinks.filter((l) => {
     const t = (l.title || '').toLowerCase();
     const s = (l.slug || '').toLowerCase();
     const f = (l.folder || l.project || '').toLowerCase();
@@ -99,7 +180,13 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ links, onOpenLinkS
   });
 
   return (
-    <div className="space-y-6">
+    <div className="relative">
+      <div
+        aria-hidden={!isPro}
+        className={`space-y-6 transition-all duration-300 ${
+          !isPro ? 'blur-md select-none pointer-events-none opacity-80 max-h-[760px] overflow-hidden' : ''
+        }`}
+      >
       {/* Header with Link Selector Filter */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm transition-colors">
         <div className="space-y-1">
@@ -123,8 +210,8 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ links, onOpenLinkS
               onChange={(e) => setSelectedLinkId(e.target.value)}
               className="py-2 pl-3 pr-8 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-medium text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500 cursor-pointer shadow-xs max-w-xs truncate"
             >
-              <option value="all">📊 Tutti i link ({links.length} totali)</option>
-              {links.map((l) => (
+              <option value="all">📊 Tutti i link ({displayLinks.length} totali)</option>
+              {displayLinks.map((l) => (
                 <option key={l.id} value={l.id}>
                   {l.title} ({l.clicks || 0} click)
                 </option>
@@ -217,7 +304,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ links, onOpenLinkS
             {totalClicks.toLocaleString()}
           </div>
           <p className="text-[11px] text-slate-500 mt-1">
-            {selectedLink ? `Slug: /l/${selectedLink.slug}` : `Attraverso ${links.length} deep link attivi`}
+            {selectedLink ? `Slug: /l/${selectedLink.slug}` : `Attraverso ${displayLinks.length} deep link attivi`}
           </p>
         </div>
 
@@ -538,6 +625,102 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ links, onOpenLinkS
           </table>
         </div>
       </div>
+      </div>
+
+      {/* PRO-only Paywall Overlay when user is on Free plan */}
+      {!isPro && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="analytics-pro-gate-title"
+          className="fixed inset-0 sm:absolute sm:inset-0 z-30 flex items-center justify-center p-4 sm:p-6 bg-slate-950/35 dark:bg-slate-950/55 backdrop-blur-[2px] rounded-2xl"
+        >
+          <div className="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 rounded-3xl shadow-2xl shadow-slate-900/20 dark:shadow-black/60 p-6 sm:p-8 space-y-6">
+            {/* Emblem & Heading */}
+            <div className="text-center space-y-3">
+              <div className="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-violet-600 via-fuchsia-600 to-amber-500 text-white flex items-center justify-center shadow-lg shadow-fuchsia-500/25">
+                <Lock className="w-6 h-6" />
+              </div>
+
+              <div className="space-y-1.5">
+                <p className="text-xs font-bold uppercase tracking-wider text-fuchsia-600 dark:text-fuchsia-400">
+                  Funzione Esclusiva Piano PRO
+                </p>
+                <h2
+                  id="analytics-pro-gate-title"
+                  className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight"
+                >
+                  Sblocca Statistiche &amp; Analytics Complete
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed max-w-md mx-auto">
+                  Nel piano Free puoi gestire fino a <strong className="text-slate-900 dark:text-white">3 link attivi</strong>. Passa a <strong className="text-slate-900 dark:text-white">SmartJump PRO</strong> per scoprire da dove arrivano i tuoi click e rimuovere ogni limite.
+                </p>
+              </div>
+            </div>
+
+            {/* Feature Checklist */}
+            <ul className="space-y-2.5 bg-slate-50 dark:bg-slate-950/70 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 text-xs sm:text-sm text-slate-700 dark:text-slate-200">
+              <li className="flex items-start gap-2.5">
+                <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                <span>
+                  <strong className="text-slate-900 dark:text-white">Sorgenti social in tempo reale:</strong> Instagram, TikTok, Facebook e WhatsApp
+                </span>
+              </li>
+              <li className="flex items-start gap-2.5">
+                <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                <span>
+                  <strong className="text-slate-900 dark:text-white">Dispositivi &amp; App Native:</strong> iOS, Android, Desktop e tasso di bypass WebView
+                </span>
+              </li>
+              <li className="flex items-start gap-2.5">
+                <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                <span>
+                  <strong className="text-slate-900 dark:text-white">Scheda dettagliata per ogni link</strong> con filtro istantaneo
+                </span>
+              </li>
+              <li className="flex items-start gap-2.5">
+                <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                <span>
+                  <strong className="text-slate-900 dark:text-white">Deep Link illimitati</strong> (invece di 3 del piano Free)
+                </span>
+              </li>
+            </ul>
+
+            {/* Pricing Note + Actions */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between text-xs px-1 text-slate-600 dark:text-slate-400">
+                <span className="inline-flex items-center gap-1.5 font-medium">
+                  <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                  Attivazione immediata con Stripe o PayPal
+                </span>
+                <span className="font-mono font-bold text-slate-900 dark:text-white tabular-nums">
+                  10 €/mese · 100 €/anno
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => onOpenUpgrade?.('annual')}
+                className="w-full min-h-[48px] px-5 py-3 bg-gradient-to-r from-violet-600 via-fuchsia-600 to-amber-500 hover:opacity-95 text-white font-bold text-sm rounded-2xl shadow-lg shadow-fuchsia-500/25 flex items-center justify-center gap-2 transition-all hover:scale-[1.01] cursor-pointer"
+              >
+                <Zap className="w-4 h-4 fill-current" />
+                <span>Attiva Piano PRO — Sblocca le Analytics</span>
+              </button>
+
+              {onBackToLinks && (
+                <button
+                  type="button"
+                  onClick={onBackToLinks}
+                  className="w-full min-h-[42px] px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded-xl flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Torna ai tuoi Deep Link</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

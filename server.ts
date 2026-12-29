@@ -211,7 +211,7 @@ async function ensureMySQLTableExists(): Promise<boolean> {
         name VARCHAR(128) DEFAULT '',
         plan VARCHAR(32) NOT NULL DEFAULT 'free',
         status VARCHAR(32) NOT NULL DEFAULT 'active',
-        max_links INT NOT NULL DEFAULT 5,
+        max_links INT NOT NULL DEFAULT 3,
         samcart_order_id VARCHAR(128) DEFAULT '',
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
@@ -311,7 +311,11 @@ async function getAuthUser(req: Request): Promise<any | null> {
         [decoded.userId]
       );
       if (Array.isArray(rows) && rows.length > 0) {
-        return rows[0];
+        const row = rows[0];
+        return {
+          ...row,
+          max_links: row.plan === 'pro' ? 999999 : Math.min(Number(row.max_links || 3), 3),
+        };
       }
     }
     return {
@@ -320,7 +324,7 @@ async function getAuthUser(req: Request): Promise<any | null> {
       name: decoded.name || '',
       plan: decoded.plan || 'free',
       status: 'active',
-      max_links: decoded.plan === 'pro' ? 999999 : 5,
+      max_links: decoded.plan === 'pro' ? 999999 : 3,
     };
   } catch (err) {
     return null;
@@ -930,7 +934,7 @@ async function startServer() {
   // AUTHENTICATION ENDPOINTS
   // -------------------------------------------------------------
 
-  // Register new user (default to free plan, max 5 links)
+  // Register new user (default to free plan, max 3 links)
   app.post('/api/auth/register', async (req: Request, res: Response) => {
     const { email, password, name } = req.body || {};
     if (!email || !password) {
@@ -957,7 +961,7 @@ async function startServer() {
         // Check if admin email
         const isOwner = cleanEmail === 'alessandro.diruscio@gmail.com';
         const plan = isOwner ? 'pro' : 'free';
-        const maxLinks = isOwner ? 999999 : 5;
+        const maxLinks = isOwner ? 999999 : 3;
 
         await mysqlPool.query(
           'INSERT INTO users (id, email, password_hash, name, plan, status, max_links) VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -990,7 +994,7 @@ async function startServer() {
       });
       return res.status(201).json({
         token,
-        user: { id: 'usr_local', email: cleanEmail, name: name || '', plan: 'free', status: 'active', maxLinks: 5 },
+        user: { id: 'usr_local', email: cleanEmail, name: name || '', plan: 'free', status: 'active', maxLinks: 3 },
       });
     } catch (err: any) {
       console.error('Registration error:', err);
@@ -1043,7 +1047,7 @@ async function startServer() {
             name: user.name,
             plan: user.plan,
             status: user.status,
-            maxLinks: Number(user.max_links || 5),
+            maxLinks: user.plan === 'pro' ? 999999 : Math.min(Number(user.max_links || 3), 3),
             currentLinkCount,
           },
         });
@@ -1087,7 +1091,7 @@ async function startServer() {
       name: authUser.name,
       plan: authUser.plan,
       status: authUser.status,
-      maxLinks: Number(authUser.max_links || 5),
+      maxLinks: authUser.plan === 'pro' ? 999999 : Math.min(Number(authUser.max_links || 3), 3),
       currentLinkCount,
       billingProvider: authUser.billing_provider || '',
       billingInterval: authUser.billing_interval || '',
@@ -1247,7 +1251,7 @@ async function startServer() {
           name: record.name,
           plan: record.plan,
           status: record.status,
-          maxLinks: Number(record.max_links || 5),
+          maxLinks: record.plan === 'pro' ? 999999 : Math.min(Number(record.max_links || 3), 3),
           currentLinkCount,
         },
       });
@@ -1578,7 +1582,7 @@ async function startServer() {
         await ensureMySQLTableExists();
         if (subId) {
           await mysqlPool.query(
-            `UPDATE users SET plan = 'free', status = 'canceled', max_links = 5, updated_at = CURRENT_TIMESTAMP
+            `UPDATE users SET plan = 'free', status = 'canceled', max_links = 3, updated_at = CURRENT_TIMESTAMP
              WHERE stripe_subscription_id = ? OR (stripe_customer_id != '' AND stripe_customer_id = ?)`,
             [subId, customerId]
           );
@@ -2145,8 +2149,9 @@ async function startServer() {
     const authUser = await getAuthUser(req);
     const userId = authUser ? authUser.id : '';
 
-    // Enforce Free limit (max 5 links)
+    // Enforce Free limit (max 3 links)
     if (authUser && authUser.plan === 'free') {
+      const freeLimit = Math.min(Number(authUser.max_links || 3), 3);
       let count = 0;
       if (mysqlPool) {
         try {
@@ -2160,12 +2165,12 @@ async function startServer() {
         count = linksCache.filter((l) => l.userId === authUser.id).length;
       }
 
-      if (count >= authUser.max_links) {
+      if (count >= freeLimit) {
         return res.status(403).json({
-          error: `Hai raggiunto il limite di ${authUser.max_links} deep link per il Piano Free. Effettua l'upgrade a PRO per link illimitati e dominio personalizzato!`,
+          error: `Hai raggiunto il limite di ${freeLimit} deep link per il Piano Free. Attiva il Piano PRO per link illimitati e statistiche complete!`,
           upgradeRequired: true,
           currentCount: count,
-          maxLinks: authUser.max_links,
+          maxLinks: freeLimit,
         });
       }
     }
@@ -2523,13 +2528,20 @@ async function startServer() {
     res.json({ success: true });
   });
 
-  // Analytics overview
+  // Analytics overview (PRO only for authenticated users)
   app.get('/api/analytics/overview', async (req: Request, res: Response) => {
+    const authUser = await getAuthUser(req);
+    if (authUser && authUser.plan !== 'pro') {
+      return res.status(403).json({
+        error: 'Le statistiche e le analytics avanzate sono disponibili solo nel Piano PRO.',
+        upgradeRequired: true,
+      });
+    }
+
     let sourceLinks = linksCache;
     if (mysqlPool) {
       try {
         await ensureMySQLTableExists();
-        const authUser = await getAuthUser(req);
         let query = 'SELECT * FROM deep_links ORDER BY created_at DESC LIMIT 200';
         let queryParams: any[] = [];
         if (authUser && authUser.email !== 'alessandro.diruscio@gmail.com') {
