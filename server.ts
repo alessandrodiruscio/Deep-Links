@@ -9,6 +9,8 @@ import postgres from 'postgres';
 import mysql from 'mysql2/promise';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import crypto from 'crypto';
+import nodemailer from 'nodemailer';
 import { applyUtm, detectPlatform, generateProtocols, normalizeUrl, slugify } from './src/lib/deepLinkEngine';
 import { INITIAL_SAMPLE_LINKS } from './src/lib/sampleLinks';
 import { DeepLink } from './src/types/deepLink';
@@ -119,6 +121,31 @@ async function ensureMySQLTableExists(): Promise<boolean> {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
 
+    // Ensure password_resets table exists
+    await mysqlPool.query(`
+      CREATE TABLE IF NOT EXISTS password_resets (
+        id VARCHAR(64) PRIMARY KEY,
+        user_id VARCHAR(64) NOT NULL,
+        token_hash VARCHAR(128) UNIQUE NOT NULL,
+        expires_at DATETIME NOT NULL,
+        used_at DATETIME DEFAULT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_password_resets_user_id (user_id),
+        INDEX idx_password_resets_expires_at (expires_at)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+
+    // Ensure folders table exists
+    await mysqlPool.query(`
+      CREATE TABLE IF NOT EXISTS folders (
+        id VARCHAR(64) PRIMARY KEY,
+        user_id VARCHAR(64) NOT NULL DEFAULT '',
+        name VARCHAR(128) NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE KEY uniq_user_folder (user_id, name)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+
     // Ensure user_id column exists in deep_links
     try {
       const [cols]: any = await mysqlPool.query("SHOW COLUMNS FROM deep_links LIKE 'user_id';");
@@ -167,6 +194,135 @@ async function getAuthUser(req: Request): Promise<any | null> {
   } catch (err) {
     return null;
   }
+}
+
+const resetRateLimitStore = new Map<string, { count: number; resetAt: number }>();
+
+function checkResetRateLimit(key: string, maxRequests = 5, windowMs = 15 * 60 * 1000): boolean {
+  const now = Date.now();
+  const entry = resetRateLimitStore.get(key);
+  if (!entry || now > entry.resetAt) {
+    resetRateLimitStore.set(key, { count: 1, resetAt: now + windowMs });
+    return true;
+  }
+  if (entry.count >= maxRequests) {
+    return false;
+  }
+  entry.count += 1;
+  return true;
+}
+
+function escapeHtmlBasic(str: string): string {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function hasEmailProviderConfigured(): boolean {
+  const hasResend = Boolean(process.env.RESEND_API_KEY && process.env.RESEND_API_KEY.trim());
+  const hasSmtp = Boolean(
+    process.env.SMTP_HOST?.trim() &&
+    process.env.SMTP_USER?.trim() &&
+    process.env.SMTP_PASS?.trim()
+  );
+  return hasResend || hasSmtp;
+}
+
+function getSafeBaseUrl(req: Request): string {
+  const configured = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  if (configured && /^https?:\/\/[a-zA-Z0-9.-]+(:\d+)?$/i.test(configured)) {
+    return configured;
+  }
+  const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost:3000').split(',')[0].trim();
+  const safeHost = /^[a-zA-Z0-9.-]+(:\d+)?$/.test(rawHost) ? rawHost : 'localhost:3000';
+  const rawProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim().toLowerCase();
+  const safeProto = rawProto === 'http' ? 'http' : 'https';
+  return `${safeProto}://${safeHost}`;
+}
+
+async function sendPasswordResetEmail(params: {
+  to: string;
+  name: string;
+  resetUrl: string;
+  resetToken: string;
+}): Promise<boolean> {
+  const fromAddress = (process.env.EMAIL_FROM || process.env.SMTP_USER || 'SmartJump <onboarding@resend.dev>').trim();
+  const safeName = escapeHtmlBasic(params.name || 'Utente');
+  const safeUrl = escapeHtmlBasic(params.resetUrl);
+  const safeToken = escapeHtmlBasic(params.resetToken);
+
+  const subject = 'Reimposta la tua password - SmartJump';
+  const textBody = `Ciao ${params.name || 'Utente'},\n\nAbbiamo ricevuto una richiesta per reimpostare la password del tuo account SmartJump.\n\nApri questo link entro 30 minuti per scegliere una nuova password:\n${params.resetUrl}\n\nIn alternativa, puoi inserire questo codice nella schermata di recupero password:\n${params.resetToken}\n\nSe non hai richiesto tu il reset, puoi ignorare questa email.`;
+  const htmlBody = `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; color: #0f172a;">
+      <h2 style="margin: 0 0 12px; font-size: 20px;">Reimposta la tua password</h2>
+      <p style="margin: 0 0 16px; color: #475569; font-size: 14px; line-height: 1.6;">
+        Ciao ${safeName}, abbiamo ricevuto una richiesta per reimpostare la password del tuo account SmartJump.
+      </p>
+      <p style="margin: 24px 0;">
+        <a href="${safeUrl}" style="display: inline-block; background: #0f172a; color: #ffffff; text-decoration: none; padding: 12px 20px; border-radius: 10px; font-weight: 600; font-size: 14px;">
+          Imposta Nuova Password
+        </a>
+      </p>
+      <p style="margin: 0 0 8px; color: #64748b; font-size: 12px;">
+        Oppure copia e incolla questo codice di reset nella schermata di accesso (valido 30 minuti):
+      </p>
+      <p style="background: #f1f5f9; padding: 10px 14px; border-radius: 8px; font-family: monospace; font-size: 12px; word-break: break-all; color: #0f172a;">
+        ${safeToken}
+      </p>
+      <p style="margin: 20px 0 0; color: #94a3b8; font-size: 12px;">
+        Se non hai richiesto tu questa operazione, ignora semplicemente questa email.
+      </p>
+    </div>
+  `;
+
+  if (process.env.RESEND_API_KEY?.trim()) {
+    const response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${process.env.RESEND_API_KEY.trim()}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: fromAddress,
+        to: [params.to],
+        subject,
+        text: textBody,
+        html: htmlBody,
+      }),
+    });
+    if (!response.ok) {
+      const errText = await response.text();
+      throw new Error(`Resend error (${response.status}): ${errText}`);
+    }
+    return true;
+  }
+
+  if (process.env.SMTP_HOST?.trim() && process.env.SMTP_USER?.trim() && process.env.SMTP_PASS?.trim()) {
+    const port = Number(process.env.SMTP_PORT || 465);
+    const transporter = nodemailer.createTransport({
+      host: process.env.SMTP_HOST.trim(),
+      port,
+      secure: port === 465,
+      auth: {
+        user: process.env.SMTP_USER.trim(),
+        pass: process.env.SMTP_PASS.trim(),
+      },
+    });
+    await transporter.sendMail({
+      from: fromAddress,
+      to: params.to,
+      subject,
+      text: textBody,
+      html: htmlBody,
+    });
+    return true;
+  }
+
+  return false;
 }
 
 // 3. Supabase REST SDK Auto-detection
@@ -546,6 +702,168 @@ async function startServer() {
     });
   });
 
+  // Request password reset email
+  app.post('/api/auth/forgot-password', async (req: Request, res: Response) => {
+    const { email } = req.body || {};
+    const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+    if (!cleanEmail || cleanEmail.length > 191 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return res.status(400).json({ error: 'Inserisci un indirizzo email valido.' });
+    }
+
+    const clientIp = String(req.headers['x-forwarded-for'] || req.ip || 'unknown').split(',')[0].trim();
+    if (!checkResetRateLimit(`forgot:ip:${clientIp}`) || !checkResetRateLimit(`forgot:email:${cleanEmail}`)) {
+      return res.status(429).json({ error: 'Troppi tentativi ravvicinati. Attendi qualche minuto e riprova.' });
+    }
+
+    if (!mysqlPool) {
+      return res.status(503).json({ error: 'Database non disponibile per il recupero password.' });
+    }
+
+    if (!hasEmailProviderConfigured()) {
+      return res.status(503).json({
+        error: 'L\'invio email non è ancora configurato sul server. Se hai già ricevuto un codice di reset, clicca su "Ho già un codice di reset".',
+        emailNotConfigured: true,
+      });
+    }
+
+    try {
+      await ensureMySQLTableExists();
+      const [rows]: any = await mysqlPool.query(
+        'SELECT id, email, name FROM users WHERE LOWER(email) = ? LIMIT 1',
+        [cleanEmail]
+      );
+
+      if (Array.isArray(rows) && rows.length > 0) {
+        const user = rows[0];
+        const rawToken = crypto.randomBytes(32).toString('hex');
+        const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+        const resetId = `rst_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+
+        await mysqlPool.query(
+          'UPDATE password_resets SET used_at = NOW() WHERE user_id = ? AND used_at IS NULL',
+          [user.id]
+        );
+
+        await mysqlPool.query(
+          'INSERT INTO password_resets (id, user_id, token_hash, expires_at) VALUES (?, ?, ?, DATE_ADD(NOW(), INTERVAL 30 MINUTE))',
+          [resetId, user.id, tokenHash]
+        );
+
+        const baseUrl = getSafeBaseUrl(req);
+        const resetUrl = `${baseUrl}/?resetToken=${encodeURIComponent(rawToken)}`;
+
+        await sendPasswordResetEmail({
+          to: user.email,
+          name: user.name || user.email.split('@')[0],
+          resetUrl,
+          resetToken: rawToken,
+        });
+      }
+
+      return res.json({
+        success: true,
+        message: 'Se esiste un account associato a questa email, abbiamo inviato un link per reimpostare la password.',
+      });
+    } catch (err: any) {
+      console.error('Forgot password error:', err);
+      return res.status(500).json({ error: 'Impossibile inviare l\'email di recupero. Verifica la configurazione email e riprova.' });
+    }
+  });
+
+  // Complete password reset using single-use token
+  app.post('/api/auth/reset-password', async (req: Request, res: Response) => {
+    const { token, newPassword } = req.body || {};
+    const cleanToken = typeof token === 'string' ? token.trim() : '';
+    const cleanPassword = typeof newPassword === 'string' ? newPassword : '';
+
+    if (!cleanToken || cleanToken.length < 16 || cleanToken.length > 256) {
+      return res.status(400).json({ error: 'Codice o link di reset non valido.' });
+    }
+    if (cleanPassword.length < 6 || cleanPassword.length > 128) {
+      return res.status(400).json({ error: 'La nuova password deve contenere tra 6 e 128 caratteri.' });
+    }
+
+    const clientIp = String(req.headers['x-forwarded-for'] || req.ip || 'unknown').split(',')[0].trim();
+    if (!checkResetRateLimit(`reset:ip:${clientIp}`, 10)) {
+      return res.status(429).json({ error: 'Troppi tentativi ravvicinati. Attendi qualche minuto e riprova.' });
+    }
+
+    if (!mysqlPool) {
+      return res.status(503).json({ error: 'Database non disponibile.' });
+    }
+
+    try {
+      await ensureMySQLTableExists();
+      const tokenHash = crypto.createHash('sha256').update(cleanToken).digest('hex');
+
+      const [rows]: any = await mysqlPool.query(
+        `SELECT pr.id AS reset_id, u.id, u.email, u.name, u.plan, u.status, u.max_links
+         FROM password_resets pr
+         JOIN users u ON u.id = pr.user_id
+         WHERE pr.token_hash = ? AND pr.used_at IS NULL AND pr.expires_at > NOW()
+         LIMIT 1`,
+        [tokenHash]
+      );
+
+      if (!Array.isArray(rows) || rows.length === 0) {
+        return res.status(400).json({ error: 'Il link o codice di reset non è valido oppure è scaduto.' });
+      }
+
+      const record = rows[0];
+
+      // Atomically mark token as used before updating password to prevent replay
+      const [claimRes]: any = await mysqlPool.query(
+        'UPDATE password_resets SET used_at = NOW() WHERE id = ? AND used_at IS NULL',
+        [record.reset_id]
+      );
+      if (!claimRes || claimRes.affectedRows !== 1) {
+        return res.status(400).json({ error: 'Questo codice di reset è già stato utilizzato.' });
+      }
+
+      const passwordHash = await bcrypt.hash(cleanPassword, 10);
+      await mysqlPool.query(
+        'UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+        [passwordHash, record.id]
+      );
+
+      // Invalidate any other pending reset tokens for this user
+      await mysqlPool.query(
+        'UPDATE password_resets SET used_at = NOW() WHERE user_id = ? AND used_at IS NULL',
+        [record.id]
+      );
+
+      const [countRes]: any = await mysqlPool.query(
+        'SELECT COUNT(*) as count FROM deep_links WHERE user_id = ?',
+        [record.id]
+      );
+      const currentLinkCount = countRes[0]?.count || 0;
+
+      const authJwt = jwt.sign(
+        { userId: record.id, email: record.email, plan: record.plan, name: record.name },
+        JWT_SECRET,
+        { expiresIn: '30d' }
+      );
+
+      return res.json({
+        success: true,
+        message: 'Password aggiornata con successo!',
+        token: authJwt,
+        user: {
+          id: record.id,
+          email: record.email,
+          name: record.name,
+          plan: record.plan,
+          status: record.status,
+          maxLinks: Number(record.max_links || 5),
+          currentLinkCount,
+        },
+      });
+    } catch (err: any) {
+      console.error('Reset password error:', err);
+      return res.status(500).json({ error: 'Errore durante il salvataggio della nuova password.' });
+    }
+  });
+
   // -------------------------------------------------------------
   // SAMCART INTEGRATION & WEBHOOKS
   // -------------------------------------------------------------
@@ -646,6 +964,210 @@ async function startServer() {
     } catch (err: any) {
       console.error('SamCart webhook processing error:', err);
       return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // -------------------------------------------------------------
+  // FOLDERS ENDPOINTS (Authenticated standalone folder management)
+  // -------------------------------------------------------------
+
+  app.get('/api/folders', async (req: Request, res: Response) => {
+    const authUser = await getAuthUser(req);
+    if (!authUser) {
+      return res.status(401).json({ error: 'Autenticazione richiesta' });
+    }
+
+    if (!mysqlPool) {
+      return res.json([]);
+    }
+
+    try {
+      await ensureMySQLTableExists();
+      const isOwner = authUser.email === 'alessandro.diruscio@gmail.com';
+      const [rows]: any = isOwner
+        ? await mysqlPool.query('SELECT DISTINCT name FROM folders ORDER BY name ASC LIMIT 200')
+        : await mysqlPool.query('SELECT name FROM folders WHERE user_id = ? ORDER BY name ASC LIMIT 200', [authUser.id]);
+
+      const names = Array.isArray(rows)
+        ? rows.map((r: any) => String(r.name || '').trim()).filter(Boolean)
+        : [];
+      return res.json(names);
+    } catch (err: any) {
+      console.error('GET /api/folders error:', err);
+      return res.status(500).json({ error: 'Errore nel caricamento delle cartelle' });
+    }
+  });
+
+  app.post('/api/folders', async (req: Request, res: Response) => {
+    const authUser = await getAuthUser(req);
+    if (!authUser) {
+      return res.status(401).json({ error: 'Autenticazione richiesta' });
+    }
+
+    const rawName = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    if (!rawName || rawName.length > 80 || rawName.toLowerCase() === 'no project') {
+      return res.status(400).json({ error: 'Inserisci un nome cartella valido (max 80 caratteri).' });
+    }
+
+    if (!mysqlPool) {
+      return res.status(201).json({ name: rawName });
+    }
+
+    try {
+      await ensureMySQLTableExists();
+      const folderId = `fld_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+      await mysqlPool.query(
+        'INSERT IGNORE INTO folders (id, user_id, name) VALUES (?, ?, ?)',
+        [folderId, authUser.id, rawName]
+      );
+      return res.status(201).json({ id: folderId, name: rawName });
+    } catch (err: any) {
+      console.error('POST /api/folders error:', err);
+      return res.status(500).json({ error: 'Errore durante la creazione della cartella' });
+    }
+  });
+
+  app.put('/api/folders', async (req: Request, res: Response) => {
+    const authUser = await getAuthUser(req);
+    if (!authUser) {
+      return res.status(401).json({ error: 'Autenticazione richiesta' });
+    }
+
+    const oldName = typeof req.body?.oldName === 'string' ? req.body.oldName.trim() : '';
+    const newName = typeof req.body?.newName === 'string' ? req.body.newName.trim() : '';
+    if (!oldName || !newName || newName.length > 80 || newName.toLowerCase() === 'no project') {
+      return res.status(400).json({ error: 'Nome cartella non valido.' });
+    }
+
+    // Update local linksCache
+    linksCache = linksCache.map((l) => {
+      const f = l.folder || l.project || '';
+      if (f.toLowerCase() === oldName.toLowerCase()) {
+        return { ...l, folder: newName, project: newName, updatedAt: new Date().toISOString() };
+      }
+      return l;
+    });
+    saveLinks(linksCache);
+
+    if (!mysqlPool) {
+      return res.json({ success: true, oldName, newName });
+    }
+
+    try {
+      await ensureMySQLTableExists();
+      const isOwner = authUser.email === 'alessandro.diruscio@gmail.com';
+
+      if (isOwner) {
+        await mysqlPool.query('DELETE FROM folders WHERE LOWER(name) = ?', [oldName.toLowerCase()]);
+      } else {
+        await mysqlPool.query('DELETE FROM folders WHERE user_id = ? AND LOWER(name) = ?', [authUser.id, oldName.toLowerCase()]);
+      }
+      const folderId = `fld_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+      await mysqlPool.query('INSERT IGNORE INTO folders (id, user_id, name) VALUES (?, ?, ?)', [folderId, authUser.id, newName]);
+
+      // Update links belonging to this folder (both columns and JSON data)
+      const [linkRows]: any = isOwner
+        ? await mysqlPool.query('SELECT id, data FROM deep_links WHERE LOWER(folder) = ? OR LOWER(project) = ?', [oldName.toLowerCase(), oldName.toLowerCase()])
+        : await mysqlPool.query('SELECT id, data FROM deep_links WHERE user_id = ? AND (LOWER(folder) = ? OR LOWER(project) = ?)', [authUser.id, oldName.toLowerCase(), oldName.toLowerCase()]);
+
+      if (Array.isArray(linkRows)) {
+        for (const row of linkRows) {
+          let parsed = row.data;
+          if (typeof parsed === 'string') {
+            try { parsed = JSON.parse(parsed); } catch {}
+          }
+          const updatedData = parsed && typeof parsed === 'object'
+            ? { ...parsed, folder: newName, project: newName, updatedAt: new Date().toISOString() }
+            : null;
+          if (updatedData) {
+            await mysqlPool.query(
+              'UPDATE deep_links SET folder = ?, project = ?, data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+              [newName, newName, JSON.stringify(updatedData), row.id]
+            );
+          } else {
+            await mysqlPool.query(
+              'UPDATE deep_links SET folder = ?, project = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+              [newName, newName, row.id]
+            );
+          }
+        }
+      }
+
+      return res.json({ success: true, oldName, newName });
+    } catch (err: any) {
+      console.error('PUT /api/folders error:', err);
+      return res.status(500).json({ error: 'Errore durante la rinomina della cartella' });
+    }
+  });
+
+  app.delete('/api/folders', async (req: Request, res: Response) => {
+    const authUser = await getAuthUser(req);
+    if (!authUser) {
+      return res.status(401).json({ error: 'Autenticazione richiesta' });
+    }
+
+    const rawName = typeof req.query?.name === 'string'
+      ? req.query.name.trim()
+      : (typeof req.body?.name === 'string' ? req.body.name.trim() : '');
+    if (!rawName) {
+      return res.status(400).json({ error: 'Nome cartella obbligatorio.' });
+    }
+
+    // Clear folder from local linksCache (never delete links)
+    linksCache = linksCache.map((l) => {
+      const f = l.folder || l.project || '';
+      if (f.toLowerCase() === rawName.toLowerCase()) {
+        return { ...l, folder: '', project: '', updatedAt: new Date().toISOString() };
+      }
+      return l;
+    });
+    saveLinks(linksCache);
+
+    if (!mysqlPool) {
+      return res.json({ success: true, name: rawName });
+    }
+
+    try {
+      await ensureMySQLTableExists();
+      const isOwner = authUser.email === 'alessandro.diruscio@gmail.com';
+
+      if (isOwner) {
+        await mysqlPool.query('DELETE FROM folders WHERE LOWER(name) = ?', [rawName.toLowerCase()]);
+      } else {
+        await mysqlPool.query('DELETE FROM folders WHERE user_id = ? AND LOWER(name) = ?', [authUser.id, rawName.toLowerCase()]);
+      }
+
+      const [linkRows]: any = isOwner
+        ? await mysqlPool.query('SELECT id, data FROM deep_links WHERE LOWER(folder) = ? OR LOWER(project) = ?', [rawName.toLowerCase(), rawName.toLowerCase()])
+        : await mysqlPool.query('SELECT id, data FROM deep_links WHERE user_id = ? AND (LOWER(folder) = ? OR LOWER(project) = ?)', [authUser.id, rawName.toLowerCase(), rawName.toLowerCase()]);
+
+      if (Array.isArray(linkRows)) {
+        for (const row of linkRows) {
+          let parsed = row.data;
+          if (typeof parsed === 'string') {
+            try { parsed = JSON.parse(parsed); } catch {}
+          }
+          const updatedData = parsed && typeof parsed === 'object'
+            ? { ...parsed, folder: '', project: '', updatedAt: new Date().toISOString() }
+            : null;
+          if (updatedData) {
+            await mysqlPool.query(
+              'UPDATE deep_links SET folder = ?, project = ?, data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+              ['', '', JSON.stringify(updatedData), row.id]
+            );
+          } else {
+            await mysqlPool.query(
+              'UPDATE deep_links SET folder = ?, project = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+              ['', '', row.id]
+            );
+          }
+        }
+      }
+
+      return res.json({ success: true, name: rawName });
+    } catch (err: any) {
+      console.error('DELETE /api/folders error:', err);
+      return res.status(500).json({ error: 'Errore durante l\'eliminazione della cartella' });
     }
   });
 
@@ -770,6 +1292,9 @@ async function startServer() {
         platform: item.platform || detectPlatform(item.originalUrl),
         targetMode: item.targetMode || 'smart',
         title: item.title || 'Deep Link',
+        folder: item.folder || item.project || '',
+        project: item.folder || item.project || '',
+        notes: typeof item.notes === 'string' ? item.notes.trim().slice(0, 500) : '',
         description: item.description || '',
         imageUrl: item.imageUrl || '',
         createdAt: item.createdAt || new Date().toISOString(),
@@ -894,7 +1419,7 @@ async function startServer() {
 
   // Create deep link
   app.post('/api/links', async (req: Request, res: Response) => {
-    const { originalUrl, slug: customSlug, targetMode, title, folder, project, description, imageUrl, utm } = req.body;
+    const { originalUrl, slug: customSlug, targetMode, title, folder, project, notes, description, imageUrl, utm } = req.body;
 
     if (!originalUrl) {
       return res.status(400).json({ error: 'URL di destinazione obbligatorio' });
@@ -948,6 +1473,7 @@ async function startServer() {
       title: title || `${platform.toUpperCase()} Deep Link`,
       folder: folder || project || '',
       project: folder || project || '',
+      notes: typeof notes === 'string' ? notes.trim().slice(0, 500) : '',
       description:
         description ||
         'Link ottimizzato con bypass automatico di WebView e apertura nell’app nativa o browser di sistema.',
@@ -1084,7 +1610,7 @@ async function startServer() {
   // Update deep link
   app.put('/api/links/:id', async (req: Request, res: Response) => {
     const { id } = req.params;
-    const { originalUrl, slug, targetMode, title, folder, project, description, imageUrl, utm } = req.body;
+    const { originalUrl, slug, targetMode, title, folder, project, notes, description, imageUrl, utm } = req.body;
 
     // 1. Look in linksCache first
     let index = linksCache.findIndex((l) => l.id === id || l.slug.toLowerCase() === id.toLowerCase());
@@ -1182,6 +1708,7 @@ async function startServer() {
       title: title !== undefined ? title : existing.title,
       folder: folder !== undefined ? folder : (project !== undefined ? project : existing.folder),
       project: folder !== undefined ? folder : (project !== undefined ? project : existing.project),
+      notes: notes !== undefined ? String(notes ?? '').trim().slice(0, 500) : (existing.notes || ''),
       description: description !== undefined ? description : existing.description,
       imageUrl: imageUrl !== undefined ? imageUrl : existing.imageUrl,
       utm: utm !== undefined ? utm : existing.utm,

@@ -36,6 +36,7 @@ export interface DeepLink {
   title: string;
   folder?: string;
   project?: string;
+  notes?: string;
   description: string;
   imageUrl?: string;
   utm?: {

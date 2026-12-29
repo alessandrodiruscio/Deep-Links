@@ -16,6 +16,7 @@ import {
   ArrowLeft,
   Settings,
   Plus,
+  StickyNote,
 } from 'lucide-react';
 import {
   detectPlatform,
@@ -32,6 +33,7 @@ interface LinkGeneratorModalProps {
   onClose: () => void;
   onSave: (linkData: Partial<DeepLink>) => Promise<void>;
   initialData?: DeepLink | null;
+  defaultFolder?: string;
   existingFolders?: string[];
   customBaseUrl?: string;
   onOpenQrModal?: (link: DeepLink) => void;
@@ -42,6 +44,7 @@ export const LinkGeneratorModal: React.FC<LinkGeneratorModalProps> = ({
   onClose,
   onSave,
   initialData,
+  defaultFolder = '',
   existingFolders = [],
   customBaseUrl,
   onOpenQrModal,
@@ -54,6 +57,7 @@ export const LinkGeneratorModal: React.FC<LinkGeneratorModalProps> = ({
   const [isCreatingNewFolder, setIsCreatingNewFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [generateQr, setGenerateQr] = useState(false);
+  const [notes, setNotes] = useState('');
   const [description, setDescription] = useState('');
   const [imageUrl, setImageUrl] = useState('');
   const [utmSource, setUtmSource] = useState('');
@@ -63,16 +67,17 @@ export const LinkGeneratorModal: React.FC<LinkGeneratorModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Available unique folders
+  // Available unique folders (user folders first for fast access)
   const allFolderOptions = Array.from(
     new Set([
       'No project',
+      ...existingFolders.filter((f) => f && f !== 'No project'),
+      ...(defaultFolder && defaultFolder !== 'No project' ? [defaultFolder] : []),
       'E-Commerce',
       'Affiliazioni',
       'YouTube',
       'Musica',
       'Social Media',
-      ...existingFolders.filter((f) => f && f !== 'No project'),
     ])
   );
 
@@ -85,6 +90,7 @@ export const LinkGeneratorModal: React.FC<LinkGeneratorModalProps> = ({
       setFolder(initialData.folder || initialData.project || 'No project');
       setIsCreatingNewFolder(false);
       setNewFolderName('');
+      setNotes(initialData.notes || '');
       setDescription(initialData.description || '');
       setImageUrl(initialData.imageUrl || '');
       setUtmSource(initialData.utm?.source || '');
@@ -96,9 +102,10 @@ export const LinkGeneratorModal: React.FC<LinkGeneratorModalProps> = ({
       setSlug('');
       setTargetMode('smart');
       setTitle('');
-      setFolder('No project');
+      setFolder(defaultFolder || 'No project');
       setIsCreatingNewFolder(false);
       setNewFolderName('');
+      setNotes('');
       setDescription('');
       setImageUrl('');
       setUtmSource('');
@@ -107,7 +114,7 @@ export const LinkGeneratorModal: React.FC<LinkGeneratorModalProps> = ({
       setGenerateQr(false);
     }
     setError(null);
-  }, [initialData, isOpen]);
+  }, [initialData, defaultFolder, isOpen]);
 
   if (!isOpen) return null;
 
@@ -167,6 +174,7 @@ export const LinkGeneratorModal: React.FC<LinkGeneratorModalProps> = ({
         title: finalTitle,
         folder: resolvedFolder === 'No project' ? '' : resolvedFolder,
         project: resolvedFolder === 'No project' ? '' : resolvedFolder,
+        notes: notes.trim().slice(0, 500),
         description,
         imageUrl,
         utm: {
@@ -374,6 +382,37 @@ export const LinkGeneratorModal: React.FC<LinkGeneratorModalProps> = ({
             )}
             <p className="text-[11px] text-slate-400 dark:text-slate-500">
               Organizza i tuoi link in gruppi per filtrarli facilmente nella dashboard.
+            </p>
+          </div>
+
+          {/* 4b. Note / Coupon / Promo */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="link-notes-input"
+                className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5"
+              >
+                <StickyNote className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                <span>Note / Coupon / Promo</span>
+                <span className="font-normal text-slate-400 dark:text-slate-500">(opzionale)</span>
+              </label>
+              {notes.length > 0 && (
+                <span className="text-[11px] font-mono tabular-nums text-slate-400 dark:text-slate-500">
+                  {notes.length}/500
+                </span>
+              )}
+            </div>
+            <textarea
+              id="link-notes-input"
+              rows={2}
+              maxLength={500}
+              placeholder="es. Codice sconto: PROMO20 · Sconto automatico 15% al checkout"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              className="w-full px-4 py-2.5 bg-amber-50/40 dark:bg-amber-950/15 border border-amber-200/80 dark:border-amber-500/25 hover:border-amber-300 dark:hover:border-amber-500/40 rounded-xl text-slate-900 dark:text-white text-sm focus:outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-500/15 transition-colors placeholder:text-slate-400 dark:placeholder:text-slate-500 resize-y"
+            />
+            <p className="text-[11px] text-slate-400 dark:text-slate-500">
+              Visibile subito nella lista dei link senza dover aprire il link.
             </p>
           </div>
 

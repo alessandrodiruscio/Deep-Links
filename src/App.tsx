@@ -4,14 +4,14 @@
  */
 
 import React, { useEffect, useState } from 'react';
-import { CloudUpload, RefreshCw, CheckCircle2, Zap, AlertTriangle, ShieldCheck } from 'lucide-react';
+import { Zap, AlertTriangle } from 'lucide-react';
 import { Header } from './components/Header';
 import { LinksTable } from './components/LinksTable';
 import { AnalyticsView } from './components/AnalyticsView';
 import { LinkGeneratorModal } from './components/LinkGeneratorModal';
 import { QrCodeModal } from './components/QrCodeModal';
 import { LinkStatsModal } from './components/LinkStatsModal';
-import { AuthModal } from './components/AuthModal';
+import { AuthModal, AuthModalMode } from './components/AuthModal';
 import { UpgradeProModal } from './components/UpgradeProModal';
 import { LandingPage } from './components/LandingPage';
 import { PREDEFINED_SAMPLE_SLUGS } from './lib/sampleLinks';
@@ -28,6 +28,7 @@ const normalizeLink = (l: any): DeepLink => ({
   title: l?.title || 'Deep Link',
   folder: l?.folder || l?.project || '',
   project: l?.folder || l?.project || '',
+  notes: typeof l?.notes === 'string' ? l.notes : '',
   description: l?.description || '',
   imageUrl: l?.imageUrl || '',
   userId: l?.userId || '',
@@ -74,9 +75,25 @@ function AppInner() {
   const [currentTab, setCurrentTab] = useState<'links' | 'analytics'>('links');
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [editingLink, setEditingLink] = useState<DeepLink | null>(null);
+  const [defaultFolderForNewLink, setDefaultFolderForNewLink] = useState<string>('');
   const [statsModalLink, setStatsModalLink] = useState<DeepLink | null>(null);
   const [qrModalData, setQrModalData] = useState<{ url: string; title: string } | null>(null);
   const [loading, setLoading] = useState(true);
+
+  const [customFolders, setCustomFolders] = useState<string[]>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('deepdirect_saved_folders');
+      if (saved) {
+        try {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) {
+            return parsed.filter((f): f is string => typeof f === 'string' && Boolean(f.trim()));
+          }
+        } catch {}
+      }
+    }
+    return [];
+  });
 
   // Authentication & Tiers (Free vs Pro)
   const [authToken, setAuthToken] = useState<string | null>(() => {
@@ -100,15 +117,23 @@ function AppInner() {
 
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [isUpgradeModalOpen, setIsUpgradeModalOpen] = useState(false);
-  const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>('login');
+  const [authModalMode, setAuthModalMode] = useState<AuthModalMode>('login');
+  const [pendingResetToken, setPendingResetToken] = useState<string>('');
 
-  const [dbStatus, setDbStatus] = useState<{
-    hasDatabase?: boolean;
-    hasMySQL?: boolean;
-    hasSupabase?: boolean;
-    tableReady?: boolean;
-    message?: string;
-  } | null>(null);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const tokenFromUrl = params.get('resetToken');
+    if (tokenFromUrl && tokenFromUrl.trim()) {
+      setPendingResetToken(tokenFromUrl.trim());
+      setAuthModalMode('reset');
+      setIsAuthModalOpen(true);
+      params.delete('resetToken');
+      const cleanedSearch = params.toString();
+      const cleanedUrl = `${window.location.pathname}${cleanedSearch ? `?${cleanedSearch}` : ''}${window.location.hash}`;
+      window.history.replaceState({}, '', cleanedUrl);
+    }
+  }, []);
 
   const [customBaseUrl, setCustomBaseUrl] = useState<string>(() => {
     if (typeof window !== 'undefined') {
@@ -116,16 +141,6 @@ function AppInner() {
     }
     return '';
   });
-
-  const checkDbStatus = async () => {
-    try {
-      const res = await fetch('/api/database-status');
-      if (res.ok) {
-        const data = await res.json();
-        setDbStatus(data);
-      }
-    } catch {}
-  };
 
   const fetchProfile = async (token: string) => {
     try {
@@ -144,10 +159,45 @@ function AppInner() {
     } catch {}
   };
 
+  const fetchFolders = async (token?: string | null) => {
+    const tokenToUse = token !== undefined ? token : authToken;
+    if (!tokenToUse) return;
+    try {
+      const res = await fetch('/api/folders', {
+        headers: { Authorization: `Bearer ${tokenToUse}` },
+      });
+      if (res.ok) {
+        const serverFolders = await res.json();
+        if (Array.isArray(serverFolders)) {
+          setCustomFolders((prev) => {
+            const seen = new Map<string, string>();
+            for (const f of serverFolders) {
+              const clean = String(f || '').trim();
+              if (clean && clean.toLowerCase() !== 'no project') {
+                seen.set(clean.toLowerCase(), clean);
+              }
+            }
+            for (const f of prev) {
+              const clean = String(f || '').trim();
+              if (clean && !seen.has(clean.toLowerCase())) {
+                seen.set(clean.toLowerCase(), clean);
+              }
+            }
+            const merged = Array.from(seen.values()).sort((a, b) => a.localeCompare(b, 'it'));
+            if (typeof window !== 'undefined') {
+              localStorage.setItem('deepdirect_saved_folders', JSON.stringify(merged));
+            }
+            return merged;
+          });
+        }
+      }
+    } catch {}
+  };
+
   useEffect(() => {
-    checkDbStatus();
     if (authToken) {
       fetchProfile(authToken);
+      fetchFolders(authToken);
     }
   }, [authToken]);
 
@@ -156,6 +206,96 @@ function AppInner() {
       localStorage.setItem('deepdirect_saved_links', JSON.stringify(links));
     }
   }, [links]);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('deepdirect_saved_folders', JSON.stringify(customFolders));
+    }
+  }, [customFolders]);
+
+  const handleCreateFolder = async (rawName: string) => {
+    const cleanName = rawName.trim();
+    if (!cleanName || cleanName.toLowerCase() === 'no project') return;
+
+    setCustomFolders((prev) => {
+      if (prev.some((f) => f.toLowerCase() === cleanName.toLowerCase())) return prev;
+      return [...prev, cleanName].sort((a, b) => a.localeCompare(b, 'it'));
+    });
+
+    if (authToken) {
+      try {
+        await fetch('/api/folders', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify({ name: cleanName }),
+        });
+      } catch {}
+    }
+  };
+
+  const handleRenameFolder = async (oldName: string, rawNewName: string) => {
+    const newName = rawNewName.trim();
+    if (!oldName || !newName || oldName.toLowerCase() === newName.toLowerCase() || newName.toLowerCase() === 'no project') {
+      return;
+    }
+
+    setCustomFolders((prev) => {
+      const filtered = prev.filter(
+        (f) => f.toLowerCase() !== oldName.toLowerCase() && f.toLowerCase() !== newName.toLowerCase()
+      );
+      return [...filtered, newName].sort((a, b) => a.localeCompare(b, 'it'));
+    });
+
+    setLinks((prev) =>
+      prev.map((l) => {
+        const f = l.folder || l.project || '';
+        if (f.toLowerCase() === oldName.toLowerCase()) {
+          return { ...l, folder: newName, project: newName };
+        }
+        return l;
+      })
+    );
+
+    if (authToken) {
+      try {
+        await fetch('/api/folders', {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify({ oldName, newName }),
+        });
+      } catch {}
+    }
+  };
+
+  const handleDeleteFolder = async (name: string) => {
+    if (!name) return;
+
+    setCustomFolders((prev) => prev.filter((f) => f.toLowerCase() !== name.toLowerCase()));
+    setLinks((prev) =>
+      prev.map((l) => {
+        const f = l.folder || l.project || '';
+        if (f.toLowerCase() === name.toLowerCase()) {
+          return { ...l, folder: '', project: '' };
+        }
+        return l;
+      })
+    );
+
+    if (authToken) {
+      try {
+        await fetch(`/api/folders?name=${encodeURIComponent(name)}`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${authToken}` },
+        });
+      } catch {}
+    }
+  };
 
   const handleLogout = () => {
     setAuthToken(null);
@@ -173,6 +313,7 @@ function AppInner() {
     setAuthToken(token);
     setCurrentTab('links');
     fetchLinks(token);
+    fetchFolders(token);
   };
 
   const handleSaveCustomBaseUrl = (newUrl: string) => {
@@ -186,14 +327,10 @@ function AppInner() {
     }
   };
 
-  const [syncMessage, setSyncMessage] = useState<string | null>(null);
-  const [isSyncing, setIsSyncing] = useState(false);
-
   const syncLinksToDatabase = async (linksToSync: DeepLink[]) => {
     if (!linksToSync || linksToSync.length === 0) return;
-    setIsSyncing(true);
     try {
-      const res = await fetch('/api/links/sync', {
+      await fetch('/api/links/sync', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -201,16 +338,8 @@ function AppInner() {
         },
         body: JSON.stringify(linksToSync),
       });
-      if (res.ok) {
-        const data = await res.json();
-        const count = data.count || linksToSync.length;
-        setSyncMessage(`✅ ${count} link sincronizzati con successo nel Database! Ora sono attivi ovunque.`);
-        setTimeout(() => setSyncMessage(null), 5000);
-      }
     } catch (err) {
       console.warn('Sync exception:', err);
-    } finally {
-      setIsSyncing(false);
     }
   };
 
@@ -350,6 +479,9 @@ function AppInner() {
             platform,
             targetMode: linkData.targetMode || (platform === 'generic' ? 'system_browser' : 'smart'),
             title: linkData.title || 'Nuovo Deep Link',
+            folder: linkData.folder || linkData.project || '',
+            project: linkData.folder || linkData.project || '',
+            notes: linkData.notes || '',
             description: linkData.description || '',
             imageUrl: linkData.imageUrl || '',
             utm: linkData.utm || {},
@@ -377,6 +509,9 @@ function AppInner() {
           platform,
           targetMode: linkData.targetMode || (platform === 'generic' ? 'system_browser' : 'smart'),
           title: linkData.title || 'Nuovo Deep Link',
+          folder: linkData.folder || linkData.project || '',
+          project: linkData.folder || linkData.project || '',
+          notes: linkData.notes || '',
           description: linkData.description || '',
           imageUrl: linkData.imageUrl || '',
           utm: linkData.utm || {},
@@ -396,6 +531,29 @@ function AppInner() {
         setLinks((prev) => [newLocalLink, ...prev]);
       }
     }
+  };
+
+  const handleUpdateLinkNotes = async (link: DeepLink, rawNotes: string) => {
+    const cleanNotes = rawNotes.trim().slice(0, 500);
+    setLinks((prev) =>
+      prev.map((l) => (l.id === link.id ? { ...l, notes: cleanNotes, updatedAt: new Date().toISOString() } : l))
+    );
+    try {
+      const res = await fetch(`/api/links/${link.id}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        },
+        body: JSON.stringify({ notes: cleanNotes }),
+      });
+      if (res.ok) {
+        const updated = await res.json();
+        setLinks((prev) =>
+          prev.map((l) => (l.id === link.id || l.id === updated.id ? normalizeLink(updated) : l))
+        );
+      }
+    } catch {}
   };
 
   const handleDeleteLink = async (id: string) => {
@@ -426,8 +584,27 @@ function AppInner() {
   const isPro = currentUser?.plan === 'pro';
   const isFreeAtLimit = currentUser && currentUser.plan === 'free' && links.length >= currentUser.maxLinks;
 
+  const allUserFolders = Array.from(
+    new Map(
+      [
+        ...customFolders,
+        ...links.map((l) => l.folder || l.project || ''),
+      ]
+        .map((f) => f.trim())
+        .filter((f) => Boolean(f) && f.toLowerCase() !== 'no project')
+        .map((f) => [f.toLowerCase(), f] as [string, string])
+    ).values()
+  ).sort((a, b) => a.localeCompare(b, 'it'));
+
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-sans transition-colors duration-200">
+    <div className="min-h-screen bg-slate-100/75 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-sans transition-colors duration-200 relative overflow-x-clip">
+      {currentUser && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-x-0 top-16 h-72 bg-gradient-to-b from-violet-500/[0.07] via-fuchsia-500/[0.04] to-transparent dark:from-violet-600/[0.12] dark:via-fuchsia-600/[0.06] dark:to-transparent z-0"
+        />
+      )}
+
       {/* Header */}
       <Header
         currentTab={currentTab}
@@ -438,6 +615,7 @@ function AppInner() {
             return;
           }
           setEditingLink(null);
+          setDefaultFolderForNewLink('');
           setIsCreateModalOpen(true);
         }}
         currentUser={currentUser}
@@ -450,7 +628,7 @@ function AppInner() {
       />
 
       {/* Main Viewport Content */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <main className={!currentUser ? "flex-1 w-full relative z-10" : "flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 relative z-10"}>
         {!currentUser ? (
           /* Home Page Pubblica: Landing Page per visitatori prima del login */
           <LandingPage
@@ -498,53 +676,29 @@ function AppInner() {
               </div>
             )}
 
-            {syncMessage && (
-              <div className="mb-6 px-4 py-3 bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-500/40 rounded-xl flex items-center justify-between text-xs text-indigo-900 dark:text-indigo-200 shadow-xs">
-                <div className="flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  <span>{syncMessage}</span>
-                </div>
-              </div>
-            )}
-
-            {dbStatus?.tableReady && (
-              <div className="mb-6 px-4 py-2.5 bg-emerald-50/80 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-500/30 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-emerald-900 dark:text-emerald-300 shadow-xs">
-                <div className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
-                  <span>
-                    <strong>
-                      {dbStatus.hasMySQL ? 'Database Hostinger MySQL Connesso' : 'Database Cloud Connesso'}
-                    </strong>
-                    : I tuoi link e le statistiche sono memorizzati in modo permanente nel database!
-                  </span>
-                </div>
-                <button
-                  onClick={() => syncLinksToDatabase(links)}
-                  disabled={isSyncing}
-                  className="inline-flex items-center gap-1.5 px-3 py-1 bg-white hover:bg-emerald-100 dark:bg-emerald-500/10 dark:hover:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 font-semibold rounded-lg border border-emerald-300 dark:border-emerald-500/30 transition-colors whitespace-nowrap self-start sm:self-auto disabled:opacity-50 shadow-xs"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-                  <span>{isSyncing ? 'Sincronizzazione...' : 'Sincronizza nel Database'}</span>
-                </button>
-              </div>
-            )}
-
             {currentTab === 'links' && (
               <LinksTable
                 links={links}
+                folders={allUserFolders}
                 customBaseUrl={customBaseUrl}
-                onOpenCreateModal={() => {
+                onOpenCreateModal={(preselectedFolder?: string) => {
                   if (isFreeAtLimit) {
                     setIsUpgradeModalOpen(true);
                     return;
                   }
                   setEditingLink(null);
+                  setDefaultFolderForNewLink(preselectedFolder || '');
                   setIsCreateModalOpen(true);
                 }}
+                onCreateFolder={handleCreateFolder}
+                onRenameFolder={handleRenameFolder}
+                onDeleteFolder={handleDeleteFolder}
                 onEditLink={(link) => {
                   setEditingLink(link);
+                  setDefaultFolderForNewLink('');
                   setIsCreateModalOpen(true);
                 }}
+                onUpdateLinkNotes={handleUpdateLinkNotes}
                 onDeleteLink={handleDeleteLink}
                 onOpenQrModal={handleOpenQrModal}
                 onOpenStatsModal={(link) => setStatsModalLink(link)}
@@ -585,12 +739,18 @@ function AppInner() {
         onClose={() => {
           setIsCreateModalOpen(false);
           setEditingLink(null);
+          setDefaultFolderForNewLink('');
         }}
-        onSave={handleSaveLink}
+        onSave={async (linkData) => {
+          const savedFolder = (linkData.folder || linkData.project || '').trim();
+          if (savedFolder && savedFolder.toLowerCase() !== 'no project') {
+            handleCreateFolder(savedFolder);
+          }
+          await handleSaveLink(linkData);
+        }}
         initialData={editingLink}
-        existingFolders={Array.from(
-          new Set(links.map((l) => l.folder || l.project).filter(Boolean) as string[])
-        )}
+        defaultFolder={defaultFolderForNewLink}
+        existingFolders={allUserFolders}
         customBaseUrl={customBaseUrl}
         onOpenQrModal={handleOpenQrModal}
       />
@@ -620,8 +780,15 @@ function AppInner() {
       <AuthModal
         isOpen={isAuthModalOpen}
         initialMode={authModalMode}
-        onClose={() => setIsAuthModalOpen(false)}
-        onSuccess={handleAuthSuccess}
+        initialResetToken={pendingResetToken}
+        onClose={() => {
+          setIsAuthModalOpen(false);
+          setPendingResetToken('');
+        }}
+        onSuccess={(user, token) => {
+          setPendingResetToken('');
+          handleAuthSuccess(user, token);
+        }}
       />
 
       {/* Upgrade to PRO Modal (SamCart Integration) */}
