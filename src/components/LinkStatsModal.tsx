@@ -53,19 +53,26 @@ export const LinkStatsModal: React.FC<LinkStatsModalProps> = ({
   const androidClicks = link.stats?.androidClicks ?? 0;
   const desktopClicks = link.stats?.desktopClicks ?? 0;
 
+  const trackedClicks = iosClicks + androidClicks + desktopClicks;
+  const mobileClicks = iosClicks + androidClicks;
+  const osDenominator = trackedClicks > 0 ? trackedClicks : clicks;
+
   const instagramClicks = link.stats?.inAppBreaks?.instagram ?? 0;
   const tiktokClicks = link.stats?.inAppBreaks?.tiktok ?? 0;
   const facebookClicks = link.stats?.inAppBreaks?.facebook ?? 0;
   const whatsappClicks = link.stats?.inAppBreaks?.whatsapp ?? 0;
   const otherClicks = link.stats?.inAppBreaks?.other ?? 0;
 
-  const totalInApp =
-    instagramClicks + tiktokClicks + facebookClicks + whatsappClicks + otherClicks || (clicks > 0 ? clicks : 1);
+  const totalInApp = instagramClicks + tiktokClicks + facebookClicks + whatsappClicks + otherClicks;
 
-  const breakoutRate =
-    clicks > 0
-      ? Math.min(100, Math.round(((appOpens + browserEscapes) / clicks) * 100))
-      : 100;
+  const breakoutRateLabel =
+    mobileClicks > 0
+      ? `${Math.min(100, Math.round(((appOpens + browserEscapes) / mobileClicks) * 100))}%`
+      : trackedClicks > 0
+        ? '100%'
+        : clicks > 0
+          ? '—'
+          : '0%';
 
   const protocols = generateProtocols(link.originalUrl, link.targetMode);
 
@@ -256,7 +263,7 @@ export const LinkStatsModal: React.FC<LinkStatsModalProps> = ({
                   <Zap className="w-3.5 h-3.5 text-emerald-500" />
                 </span>
                 <div className="text-2xl font-bold font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
-                  {breakoutRate}%
+                  {breakoutRateLabel}
                 </div>
                 <span className="text-[10px] text-emerald-700/80 dark:text-emerald-300/80 mt-1 block">
                   Usciti dal webview
@@ -288,14 +295,14 @@ export const LinkStatsModal: React.FC<LinkStatsModalProps> = ({
                     <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-white">
                       {instagramClicks}{' '}
                       <span className="text-slate-400 font-normal">
-                        ({clicks > 0 ? Math.round((instagramClicks / clicks) * 100) : 0}%)
+                        ({totalInApp > 0 ? Math.round((instagramClicks / totalInApp) * 100) : 0}%)
                       </span>
                     </span>
                   </div>
                   <div className="w-full h-2 bg-slate-200 dark:bg-slate-700/60 rounded-full overflow-hidden">
                     <div
                       className="h-full bg-pink-500 rounded-full transition-all duration-300"
-                      style={{ width: `${clicks > 0 ? (instagramClicks / clicks) * 100 : 0}%` }}
+                      style={{ width: `${totalInApp > 0 ? (instagramClicks / totalInApp) * 100 : 0}%` }}
                     />
                   </div>
                 </div>
@@ -309,14 +316,14 @@ export const LinkStatsModal: React.FC<LinkStatsModalProps> = ({
                     <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-white">
                       {tiktokClicks}{' '}
                       <span className="text-slate-400 font-normal">
-                        ({clicks > 0 ? Math.round((tiktokClicks / clicks) * 100) : 0}%)
+                        ({totalInApp > 0 ? Math.round((tiktokClicks / totalInApp) * 100) : 0}%)
                       </span>
                     </span>
                   </div>
                   <div className="w-full h-2 bg-slate-200 dark:bg-slate-700/60 rounded-full overflow-hidden">
                     <div
                       className="h-full bg-cyan-500 rounded-full transition-all duration-300"
-                      style={{ width: `${clicks > 0 ? (tiktokClicks / clicks) * 100 : 0}%` }}
+                      style={{ width: `${totalInApp > 0 ? (tiktokClicks / totalInApp) * 100 : 0}%` }}
                     />
                   </div>
                 </div>
@@ -330,14 +337,14 @@ export const LinkStatsModal: React.FC<LinkStatsModalProps> = ({
                     <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-white">
                       {facebookClicks}{' '}
                       <span className="text-slate-400 font-normal">
-                        ({clicks > 0 ? Math.round((facebookClicks / clicks) * 100) : 0}%)
+                        ({totalInApp > 0 ? Math.round((facebookClicks / totalInApp) * 100) : 0}%)
                       </span>
                     </span>
                   </div>
                   <div className="w-full h-2 bg-slate-200 dark:bg-slate-700/60 rounded-full overflow-hidden">
                     <div
                       className="h-full bg-blue-500 rounded-full transition-all duration-300"
-                      style={{ width: `${clicks > 0 ? (facebookClicks / clicks) * 100 : 0}%` }}
+                      style={{ width: `${totalInApp > 0 ? (facebookClicks / totalInApp) * 100 : 0}%` }}
                     />
                   </div>
                 </div>
@@ -351,14 +358,14 @@ export const LinkStatsModal: React.FC<LinkStatsModalProps> = ({
                     <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-white">
                       {whatsappClicks}{' '}
                       <span className="text-slate-400 font-normal">
-                        ({clicks > 0 ? Math.round((whatsappClicks / clicks) * 100) : 0}%)
+                        ({totalInApp > 0 ? Math.round((whatsappClicks / totalInApp) * 100) : 0}%)
                       </span>
                     </span>
                   </div>
                   <div className="w-full h-2 bg-slate-200 dark:bg-slate-700/60 rounded-full overflow-hidden">
                     <div
                       className="h-full bg-emerald-500 rounded-full transition-all duration-300"
-                      style={{ width: `${clicks > 0 ? (whatsappClicks / clicks) * 100 : 0}%` }}
+                      style={{ width: `${totalInApp > 0 ? (whatsappClicks / totalInApp) * 100 : 0}%` }}
                     />
                   </div>
                 </div>
@@ -372,14 +379,14 @@ export const LinkStatsModal: React.FC<LinkStatsModalProps> = ({
                     <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-white">
                       {otherClicks}{' '}
                       <span className="text-slate-400 font-normal">
-                        ({clicks > 0 ? Math.round((otherClicks / clicks) * 100) : 0}%)
+                        ({totalInApp > 0 ? Math.round((otherClicks / totalInApp) * 100) : 0}%)
                       </span>
                     </span>
                   </div>
                   <div className="w-full h-2 bg-slate-200 dark:bg-slate-700/60 rounded-full overflow-hidden">
                     <div
                       className="h-full bg-slate-400 dark:bg-slate-500 rounded-full transition-all duration-300"
-                      style={{ width: `${clicks > 0 ? (otherClicks / clicks) * 100 : 0}%` }}
+                      style={{ width: `${totalInApp > 0 ? (otherClicks / totalInApp) * 100 : 0}%` }}
                     />
                   </div>
                 </div>
@@ -393,7 +400,7 @@ export const LinkStatsModal: React.FC<LinkStatsModalProps> = ({
                   Dispositivi & Sistemi Operativi
                 </h4>
                 <span className="text-[11px] text-slate-500 font-mono tabular-nums">
-                  {clicks} click
+                  {trackedClicks > 0 ? trackedClicks : clicks} click
                 </span>
               </div>
 
@@ -407,14 +414,14 @@ export const LinkStatsModal: React.FC<LinkStatsModalProps> = ({
                     <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-white">
                       {iosClicks}{' '}
                       <span className="text-slate-400 font-normal">
-                        ({clicks > 0 ? Math.round((iosClicks / clicks) * 100) : 0}%)
+                        ({osDenominator > 0 ? Math.round((iosClicks / osDenominator) * 100) : 0}%)
                       </span>
                     </span>
                   </div>
                   <div className="w-full h-2 bg-slate-200 dark:bg-slate-700/60 rounded-full overflow-hidden">
                     <div
                       className="h-full bg-indigo-500 rounded-full transition-all duration-300"
-                      style={{ width: `${clicks > 0 ? (iosClicks / clicks) * 100 : 0}%` }}
+                      style={{ width: `${osDenominator > 0 ? (iosClicks / osDenominator) * 100 : 0}%` }}
                     />
                   </div>
                   <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1">
@@ -431,14 +438,14 @@ export const LinkStatsModal: React.FC<LinkStatsModalProps> = ({
                     <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-white">
                       {androidClicks}{' '}
                       <span className="text-slate-400 font-normal">
-                        ({clicks > 0 ? Math.round((androidClicks / clicks) * 100) : 0}%)
+                        ({osDenominator > 0 ? Math.round((androidClicks / osDenominator) * 100) : 0}%)
                       </span>
                     </span>
                   </div>
                   <div className="w-full h-2 bg-slate-200 dark:bg-slate-700/60 rounded-full overflow-hidden">
                     <div
                       className="h-full bg-emerald-500 rounded-full transition-all duration-300"
-                      style={{ width: `${clicks > 0 ? (androidClicks / clicks) * 100 : 0}%` }}
+                      style={{ width: `${osDenominator > 0 ? (androidClicks / osDenominator) * 100 : 0}%` }}
                     />
                   </div>
                   <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1">
@@ -455,14 +462,14 @@ export const LinkStatsModal: React.FC<LinkStatsModalProps> = ({
                     <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-white">
                       {desktopClicks}{' '}
                       <span className="text-slate-400 font-normal">
-                        ({clicks > 0 ? Math.round((desktopClicks / clicks) * 100) : 0}%)
+                        ({osDenominator > 0 ? Math.round((desktopClicks / osDenominator) * 100) : 0}%)
                       </span>
                     </span>
                   </div>
                   <div className="w-full h-2 bg-slate-200 dark:bg-slate-700/60 rounded-full overflow-hidden">
                     <div
                       className="h-full bg-slate-400 dark:bg-slate-500 rounded-full transition-all duration-300"
-                      style={{ width: `${clicks > 0 ? (desktopClicks / clicks) * 100 : 0}%` }}
+                      style={{ width: `${osDenominator > 0 ? (desktopClicks / osDenominator) * 100 : 0}%` }}
                     />
                   </div>
                   <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1">

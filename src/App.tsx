@@ -511,6 +511,12 @@ function AppInner() {
     fetchLinks();
   }, [authToken]);
 
+  useEffect(() => {
+    if (currentTab === 'analytics') {
+      fetchLinks();
+    }
+  }, [currentTab]);
+
   const handleSaveLink = async (linkData: Partial<DeepLink>) => {
     const isPro = currentUser?.plan === 'pro';
 
@@ -841,14 +847,21 @@ function AppInner() {
                 onUpdateLinkNotes={handleUpdateLinkNotes}
                 onDeleteLink={handleDeleteLink}
                 onOpenQrModal={handleOpenQrModal}
-                onOpenStatsModal={(link) => setStatsModalLink(link)}
+                onOpenStatsModal={(link) => {
+                  setStatsModalLink(link);
+                  fetchLinks();
+                }}
               />
             )}
 
             {currentTab === 'analytics' && (
               <AnalyticsView
                 links={links}
-                onOpenLinkStats={(link) => setStatsModalLink(link)}
+                onOpenLinkStats={(link) => {
+                  setStatsModalLink(link);
+                  fetchLinks();
+                }}
+                onRefresh={() => fetchLinks()}
               />
             )}
           </>
@@ -897,7 +910,11 @@ function AppInner() {
 
       <LinkStatsModal
         isOpen={!!statsModalLink}
-        link={statsModalLink}
+        link={
+          statsModalLink
+            ? links.find((l) => l.id === statsModalLink.id) || statsModalLink
+            : null
+        }
         customBaseUrl={customBaseUrl}
         onClose={() => setStatsModalLink(null)}
         onEditLink={(link) => {

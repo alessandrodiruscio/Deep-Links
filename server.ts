@@ -562,6 +562,257 @@ function saveLinks(links: DeepLink[]): void {
 
 let linksCache: DeepLink[] = loadLinks();
 
+interface NormalizedLinkStats {
+  iosClicks: number;
+  androidClicks: number;
+  desktopClicks: number;
+  inAppBreaks: {
+    instagram: number;
+    tiktok: number;
+    facebook: number;
+    whatsapp: number;
+    other: number;
+  };
+  appOpens: number;
+  browserEscapes: number;
+}
+
+function createEmptyStats(): NormalizedLinkStats {
+  return {
+    iosClicks: 0,
+    androidClicks: 0,
+    desktopClicks: 0,
+    inAppBreaks: { instagram: 0, tiktok: 0, facebook: 0, whatsapp: 0, other: 0 },
+    appOpens: 0,
+    browserEscapes: 0,
+  };
+}
+
+function normalizeLinkStats(raw: any): NormalizedLinkStats {
+  let obj = raw;
+  if (typeof obj === 'string') {
+    try {
+      obj = JSON.parse(obj);
+    } catch {
+      obj = null;
+    }
+  }
+  if (!obj || typeof obj !== 'object') {
+    return createEmptyStats();
+  }
+  const breaks = obj.inAppBreaks && typeof obj.inAppBreaks === 'object' ? obj.inAppBreaks : {};
+  return {
+    iosClicks: Number(obj.iosClicks || 0),
+    androidClicks: Number(obj.androidClicks || 0),
+    desktopClicks: Number(obj.desktopClicks || 0),
+    inAppBreaks: {
+      instagram: Number(breaks.instagram || 0),
+      tiktok: Number(breaks.tiktok || 0),
+      facebook: Number(breaks.facebook || 0),
+      whatsapp: Number(breaks.whatsapp || 0),
+      other: Number(breaks.other || 0),
+    },
+    appOpens: Number(obj.appOpens || 0),
+    browserEscapes: Number(obj.browserEscapes || 0),
+  };
+}
+
+function mergeLinkStats(a: any, b: any): NormalizedLinkStats {
+  const sA = normalizeLinkStats(a);
+  const sB = normalizeLinkStats(b);
+  return {
+    iosClicks: Math.max(sA.iosClicks, sB.iosClicks),
+    androidClicks: Math.max(sA.androidClicks, sB.androidClicks),
+    desktopClicks: Math.max(sA.desktopClicks, sB.desktopClicks),
+    inAppBreaks: {
+      instagram: Math.max(sA.inAppBreaks.instagram, sB.inAppBreaks.instagram),
+      tiktok: Math.max(sA.inAppBreaks.tiktok, sB.inAppBreaks.tiktok),
+      facebook: Math.max(sA.inAppBreaks.facebook, sB.inAppBreaks.facebook),
+      whatsapp: Math.max(sA.inAppBreaks.whatsapp, sB.inAppBreaks.whatsapp),
+      other: Math.max(sA.inAppBreaks.other, sB.inAppBreaks.other),
+    },
+    appOpens: Math.max(sA.appOpens, sB.appOpens),
+    browserEscapes: Math.max(sA.browserEscapes, sB.browserEscapes),
+  };
+}
+
+function hydrateMySQLRow(r: any): DeepLink {
+  let parsedData = r.data;
+  if (typeof parsedData === 'string') {
+    try {
+      parsedData = JSON.parse(parsedData);
+    } catch {
+      parsedData = null;
+    }
+  }
+  const mergedStats = mergeLinkStats(r.stats, parsedData?.stats);
+  const clicks = typeof r.clicks === 'number' ? r.clicks : Number(r.clicks || parsedData?.clicks || 0);
+
+  if (parsedData && typeof parsedData === 'object') {
+    return {
+      ...parsedData,
+      id: r.id || parsedData.id || `link_${r.slug}`,
+      slug: r.slug || parsedData.slug,
+      userId: r.user_id || parsedData.userId || '',
+      clicks,
+      stats: mergedStats,
+    };
+  }
+  return {
+    id: r.id || `link_${r.slug}`,
+    slug: r.slug,
+    originalUrl: r.original_url || r.originalUrl || '',
+    platform: r.platform || detectPlatform(r.original_url || ''),
+    targetMode: r.target_mode || 'smart',
+    title: r.title || 'Deep Link',
+    folder: r.folder || r.project || '',
+    project: r.folder || r.project || '',
+    notes: '',
+    description: r.description || '',
+    imageUrl: r.image_url || '',
+    userId: r.user_id || '',
+    createdAt: r.created_at || new Date().toISOString(),
+    updatedAt: r.updated_at || new Date().toISOString(),
+    clicks,
+    stats: mergedStats,
+  };
+}
+
+interface ClickAnalyticsDelta {
+  os: 'ios' | 'android' | 'desktop';
+  source: 'instagram' | 'tiktok' | 'facebook' | 'whatsapp' | 'other' | null;
+  action: 'app_open' | 'browser_escape' | 'desktop_redirect';
+}
+
+function applyClickDelta(stats: NormalizedLinkStats, delta: ClickAnalyticsDelta): NormalizedLinkStats {
+  const next = normalizeLinkStats(stats);
+  if (delta.os === 'ios') next.iosClicks += 1;
+  else if (delta.os === 'android') next.androidClicks += 1;
+  else next.desktopClicks += 1;
+
+  if (delta.source) {
+    next.inAppBreaks[delta.source] += 1;
+  }
+
+  if (delta.action === 'app_open') {
+    next.appOpens += 1;
+  } else if (delta.action === 'browser_escape') {
+    next.browserEscapes += 1;
+  }
+  return next;
+}
+
+async function recordClickAnalyticsInDB(
+  slug: string,
+  delta: ClickAnalyticsDelta
+): Promise<{ clicks: number; stats: NormalizedLinkStats } | null> {
+  const cleanSlug = slug.trim().toLowerCase();
+  const alternateSlug = cleanSlug.includes('-')
+    ? cleanSlug.replace(/-/g, '_')
+    : cleanSlug.includes('_')
+    ? cleanSlug.replace(/_/g, '-')
+    : '';
+
+  if (mysqlPool) {
+    try {
+      await ensureMySQLTableExists();
+      const [rows]: any = await mysqlPool.query(
+        'SELECT id, slug, clicks, stats, data FROM deep_links WHERE LOWER(slug) = ? OR LOWER(slug) = ? LIMIT 1',
+        [cleanSlug, alternateSlug || cleanSlug]
+      );
+      if (Array.isArray(rows) && rows.length > 0) {
+        const row = rows[0];
+        let parsedData = row.data;
+        if (typeof parsedData === 'string') {
+          try {
+            parsedData = JSON.parse(parsedData);
+          } catch {
+            parsedData = null;
+          }
+        }
+        const currentStats = mergeLinkStats(row.stats, parsedData?.stats);
+        const nextStats = applyClickDelta(currentStats, delta);
+        const nextClicks = Number(row.clicks || 0) + 1;
+        const nextData =
+          parsedData && typeof parsedData === 'object'
+            ? { ...parsedData, clicks: nextClicks, stats: nextStats }
+            : null;
+
+        if (nextData) {
+          await mysqlPool.query(
+            'UPDATE deep_links SET clicks = clicks + 1, stats = ?, data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+            [JSON.stringify(nextStats), JSON.stringify(nextData), row.id]
+          );
+        } else {
+          await mysqlPool.query(
+            'UPDATE deep_links SET clicks = clicks + 1, stats = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+            [JSON.stringify(nextStats), row.id]
+          );
+        }
+        return { clicks: nextClicks, stats: nextStats };
+      }
+    } catch (err) {
+      console.warn('MySQL recordClickAnalyticsInDB error:', err);
+    }
+  } else if (sqlClient) {
+    try {
+      await ensureTableExists();
+      const rows = await sqlClient`
+        SELECT slug, clicks, stats, data FROM public.deep_links
+        WHERE LOWER(slug) = ${cleanSlug} OR LOWER(slug) = ${alternateSlug || cleanSlug}
+        LIMIT 1;
+      `;
+      if (rows && rows.length > 0) {
+        const row: any = rows[0];
+        const currentStats = mergeLinkStats(row.stats, row.data?.stats);
+        const nextStats = applyClickDelta(currentStats, delta);
+        const nextClicks = Number(row.clicks || 0) + 1;
+        const nextData =
+          row.data && typeof row.data === 'object'
+            ? { ...row.data, clicks: nextClicks, stats: nextStats }
+            : row.data;
+        await sqlClient`
+          UPDATE public.deep_links
+          SET clicks = clicks + 1,
+              stats = ${JSON.stringify(nextStats)}::jsonb,
+              data = ${JSON.stringify(nextData)}::jsonb,
+              updated_at = NOW()
+          WHERE slug = ${row.slug};
+        `;
+        return { clicks: nextClicks, stats: nextStats };
+      }
+    } catch (err) {
+      console.warn('Postgres recordClickAnalyticsInDB error:', err);
+    }
+  } else if (supabase) {
+    try {
+      const { data } = await supabase
+        .from('deep_links')
+        .select('slug, clicks, stats, data')
+        .ilike('slug', cleanSlug)
+        .maybeSingle();
+      if (data) {
+        const currentStats = mergeLinkStats(data.stats, data.data?.stats);
+        const nextStats = applyClickDelta(currentStats, delta);
+        const nextClicks = Number(data.clicks || 0) + 1;
+        const nextData =
+          data.data && typeof data.data === 'object'
+            ? { ...data.data, clicks: nextClicks, stats: nextStats }
+            : data.data;
+        await supabase
+          .from('deep_links')
+          .update({ clicks: nextClicks, stats: nextStats, data: nextData })
+          .eq('slug', data.slug);
+        return { clicks: nextClicks, stats: nextStats };
+      }
+    } catch (err) {
+      console.warn('Supabase recordClickAnalyticsInDB error:', err);
+    }
+  }
+
+  return null;
+}
+
 async function startServer() {
   const app = express();
   const PORT = process.env.PORT || 3000;
@@ -1700,45 +1951,7 @@ async function startServer() {
         const [rows]: any = await mysqlPool.query(query, queryParams);
         if (Array.isArray(rows) && rows.length > 0) {
           const links = rows
-            .map((r: any) => {
-              let parsedData = r.data;
-              if (typeof parsedData === 'string') {
-                try { parsedData = JSON.parse(parsedData); } catch {}
-              }
-              if (parsedData && typeof parsedData === 'object') {
-                return {
-                  ...parsedData,
-                  userId: r.user_id || parsedData.userId || '',
-                  clicks: typeof r.clicks === 'number' ? r.clicks : Number(r.clicks || 0),
-                };
-              }
-              let parsedStats = r.stats;
-              if (typeof parsedStats === 'string') {
-                try { parsedStats = JSON.parse(parsedStats); } catch {}
-              }
-              return {
-                id: r.id || `link_${r.slug}`,
-                slug: r.slug,
-                originalUrl: r.original_url || r.originalUrl,
-                platform: r.platform || detectPlatform(r.original_url || ''),
-                targetMode: r.target_mode || 'smart',
-                title: r.title || 'Deep Link',
-                folder: r.folder || r.project || '',
-                project: r.folder || r.project || '',
-                description: r.description || '',
-                imageUrl: r.image_url || '',
-                userId: r.user_id || '',
-                clicks: Number(r.clicks || 0),
-                stats: parsedStats || {
-                  iosClicks: 0,
-                  androidClicks: 0,
-                  desktopClicks: 0,
-                  inAppBreaks: { instagram: 0, tiktok: 0, facebook: 0, whatsapp: 0, other: 0 },
-                  appOpens: 0,
-                  browserEscapes: 0,
-                },
-              };
-            })
+            .map((r: any) => hydrateMySQLRow(r))
             .filter((l: any) => l && !SAMPLE_SLUGS.has((l.slug || '').toLowerCase()));
           linksCache = links;
           saveLinks(linksCache);
@@ -1839,7 +2052,6 @@ async function startServer() {
               project = VALUES(project),
               description = VALUES(description),
               image_url = VALUES(image_url),
-              stats = VALUES(stats),
               data = VALUES(data),
               updated_at = CURRENT_TIMESTAMP`,
             [
@@ -2122,7 +2334,7 @@ async function startServer() {
     let existing: DeepLink | null = index !== -1 ? linksCache[index] : null;
 
     // 2. If not found in cache, look in Hostinger MySQL
-    if (!existing && mysqlPool) {
+    if (mysqlPool) {
       try {
         await ensureMySQLTableExists();
         const [rows]: any = await mysqlPool.query(
@@ -2130,40 +2342,15 @@ async function startServer() {
           [id, id.toLowerCase()]
         );
         if (Array.isArray(rows) && rows.length > 0) {
-          const r = rows[0];
-          let parsedData = r.data;
-          if (typeof parsedData === 'string') {
-            try { parsedData = JSON.parse(parsedData); } catch {}
-          }
-          let parsedStats = r.stats;
-          if (typeof parsedStats === 'string') {
-            try { parsedStats = JSON.parse(parsedStats); } catch {}
-          }
-          existing = (parsedData && typeof parsedData === 'object') ? parsedData : {
-            id: r.id || `link_${r.slug}`,
-            slug: r.slug,
-            originalUrl: r.original_url,
-            platform: r.platform || detectPlatform(r.original_url || ''),
-            targetMode: r.target_mode || 'smart',
-            title: r.title || 'Deep Link',
-            folder: r.folder || r.project || '',
-            project: r.folder || r.project || '',
-            description: r.description || '',
-            imageUrl: r.image_url || '',
-            userId: r.user_id || '',
-            clicks: Number(r.clicks || 0),
-            stats: parsedStats || {
-              iosClicks: 0,
-              androidClicks: 0,
-              desktopClicks: 0,
-              inAppBreaks: { instagram: 0, tiktok: 0, facebook: 0, whatsapp: 0, other: 0 },
-              appOpens: 0,
-              browserEscapes: 0,
-            },
-            createdAt: r.created_at || new Date().toISOString(),
-            updatedAt: r.updated_at || new Date().toISOString(),
-          };
+          const dbLink = hydrateMySQLRow(rows[0]);
           if (existing) {
+            existing = {
+              ...existing,
+              clicks: Math.max(Number(existing.clicks || 0), Number(dbLink.clicks || 0)),
+              stats: mergeLinkStats(existing.stats, dbLink.stats),
+            };
+          } else {
+            existing = dbLink;
             linksCache.unshift(existing);
             index = 0;
           }
@@ -2337,29 +2524,54 @@ async function startServer() {
   });
 
   // Analytics overview
-  app.get('/api/analytics/overview', (req: Request, res: Response) => {
-    const totalClicks = linksCache.reduce((acc, l) => acc + l.clicks, 0);
-    const totalAppOpens = linksCache.reduce((acc, l) => acc + l.stats.appOpens, 0);
-    const totalBrowserEscapes = linksCache.reduce((acc, l) => acc + l.stats.browserEscapes, 0);
-    const totalIos = linksCache.reduce((acc, l) => acc + l.stats.iosClicks, 0);
-    const totalAndroid = linksCache.reduce((acc, l) => acc + l.stats.androidClicks, 0);
-    const totalDesktop = linksCache.reduce((acc, l) => acc + l.stats.desktopClicks, 0);
+  app.get('/api/analytics/overview', async (req: Request, res: Response) => {
+    let sourceLinks = linksCache;
+    if (mysqlPool) {
+      try {
+        await ensureMySQLTableExists();
+        const authUser = await getAuthUser(req);
+        let query = 'SELECT * FROM deep_links ORDER BY created_at DESC LIMIT 200';
+        let queryParams: any[] = [];
+        if (authUser && authUser.email !== 'alessandro.diruscio@gmail.com') {
+          query = 'SELECT * FROM deep_links WHERE user_id = ? ORDER BY created_at DESC LIMIT 200';
+          queryParams = [authUser.id];
+        }
+        const [rows]: any = await mysqlPool.query(query, queryParams);
+        if (Array.isArray(rows)) {
+          sourceLinks = rows
+            .map((r: any) => hydrateMySQLRow(r))
+            .filter((l: any) => l && !SAMPLE_SLUGS.has((l.slug || '').toLowerCase()));
+        }
+      } catch (err) {
+        console.warn('MySQL analytics overview error:', err);
+      }
+    }
+
+    const totalClicks = sourceLinks.reduce((acc, l) => acc + Number(l.clicks || 0), 0);
+    const totalAppOpens = sourceLinks.reduce((acc, l) => acc + Number(l.stats?.appOpens || 0), 0);
+    const totalBrowserEscapes = sourceLinks.reduce((acc, l) => acc + Number(l.stats?.browserEscapes || 0), 0);
+    const totalIos = sourceLinks.reduce((acc, l) => acc + Number(l.stats?.iosClicks || 0), 0);
+    const totalAndroid = sourceLinks.reduce((acc, l) => acc + Number(l.stats?.androidClicks || 0), 0);
+    const totalDesktop = sourceLinks.reduce((acc, l) => acc + Number(l.stats?.desktopClicks || 0), 0);
 
     const inAppSources = {
-      instagram: linksCache.reduce((acc, l) => acc + (l.stats.inAppBreaks.instagram || 0), 0),
-      tiktok: linksCache.reduce((acc, l) => acc + (l.stats.inAppBreaks.tiktok || 0), 0),
-      facebook: linksCache.reduce((acc, l) => acc + (l.stats.inAppBreaks.facebook || 0), 0),
-      whatsapp: linksCache.reduce((acc, l) => acc + (l.stats.inAppBreaks.whatsapp || 0), 0),
-      other: linksCache.reduce((acc, l) => acc + (l.stats.inAppBreaks.other || 0), 0),
+      instagram: sourceLinks.reduce((acc, l) => acc + Number(l.stats?.inAppBreaks?.instagram || 0), 0),
+      tiktok: sourceLinks.reduce((acc, l) => acc + Number(l.stats?.inAppBreaks?.tiktok || 0), 0),
+      facebook: sourceLinks.reduce((acc, l) => acc + Number(l.stats?.inAppBreaks?.facebook || 0), 0),
+      whatsapp: sourceLinks.reduce((acc, l) => acc + Number(l.stats?.inAppBreaks?.whatsapp || 0), 0),
+      other: sourceLinks.reduce((acc, l) => acc + Number(l.stats?.inAppBreaks?.other || 0), 0),
     };
 
+    const mobileClicks = totalIos + totalAndroid;
     const breakoutSuccessRate =
-      totalClicks > 0
-        ? Math.round(((totalAppOpens + totalBrowserEscapes) / totalClicks) * 100)
-        : 100;
+      mobileClicks > 0
+        ? Math.min(100, Math.round(((totalAppOpens + totalBrowserEscapes) / mobileClicks) * 100))
+        : totalClicks > 0
+          ? 0
+          : 100;
 
     res.json({
-      totalLinks: linksCache.length,
+      totalLinks: sourceLinks.length,
       totalClicks,
       totalAppOpens,
       totalBrowserEscapes,
@@ -2389,45 +2601,7 @@ async function startServer() {
           [slug.toLowerCase()]
         );
         if (Array.isArray(rows) && rows.length > 0) {
-          const r = rows[0];
-          let parsedData = r.data;
-          if (typeof parsedData === 'string') {
-            try { parsedData = JSON.parse(parsedData); } catch {}
-          }
-          if (parsedData && typeof parsedData === 'object') {
-            link = {
-              ...parsedData,
-              clicks: typeof r.clicks === 'number' ? r.clicks : Number(r.clicks || 0),
-            };
-          } else {
-            let parsedStats = r.stats;
-            if (typeof parsedStats === 'string') {
-              try { parsedStats = JSON.parse(parsedStats); } catch {}
-            }
-            link = {
-              id: r.id || `link_${r.slug}`,
-              slug: r.slug,
-              originalUrl: r.original_url || r.originalUrl,
-              platform: r.platform || detectPlatform(r.original_url || ''),
-              targetMode: r.target_mode || 'smart',
-              title: r.title || 'Deep Link',
-              folder: r.folder || r.project || '',
-              project: r.folder || r.project || '',
-              description: r.description || '',
-              imageUrl: r.image_url || '',
-              createdAt: r.created_at || new Date().toISOString(),
-              updatedAt: r.updated_at || new Date().toISOString(),
-              clicks: Number(r.clicks || 0),
-              stats: parsedStats || {
-                iosClicks: 0,
-                androidClicks: 0,
-                desktopClicks: 0,
-                inAppBreaks: { instagram: 0, tiktok: 0, facebook: 0, whatsapp: 0, other: 0 },
-                appOpens: 0,
-                browserEscapes: 0,
-              },
-            };
-          }
+          link = hydrateMySQLRow(rows[0]);
           if (link) linksCache.unshift(link);
         }
       } catch (err) {
@@ -2511,42 +2685,7 @@ async function startServer() {
             [alternateSlug.toLowerCase()]
           );
           if (Array.isArray(rows) && rows.length > 0) {
-            const r = rows[0];
-            let parsedData = r.data;
-            if (typeof parsedData === 'string') {
-              try { parsedData = JSON.parse(parsedData); } catch {}
-            }
-            if (parsedData && typeof parsedData === 'object') {
-              link = parsedData;
-            } else {
-              let parsedStats = r.stats;
-              if (typeof parsedStats === 'string') {
-                try { parsedStats = JSON.parse(parsedStats); } catch {}
-              }
-              link = {
-                id: r.id || `link_${r.slug}`,
-                slug: r.slug,
-                originalUrl: r.original_url || r.originalUrl,
-                platform: r.platform || detectPlatform(r.original_url || ''),
-                targetMode: r.target_mode || 'smart',
-                title: r.title || 'Deep Link',
-                folder: r.folder || r.project || '',
-                project: r.folder || r.project || '',
-                description: r.description || '',
-                imageUrl: r.image_url || '',
-                createdAt: r.created_at || new Date().toISOString(),
-                updatedAt: r.updated_at || new Date().toISOString(),
-                clicks: Number(r.clicks || 0),
-                stats: parsedStats || {
-                  iosClicks: 0,
-                  androidClicks: 0,
-                  desktopClicks: 0,
-                  inAppBreaks: { instagram: 0, tiktok: 0, facebook: 0, whatsapp: 0, other: 0 },
-                  appOpens: 0,
-                  browserEscapes: 0,
-                },
-              };
-            }
+            link = hydrateMySQLRow(rows[0]);
             if (link) linksCache.unshift(link);
           }
         } catch {}
@@ -2610,43 +2749,55 @@ async function startServer() {
       `);
     }
 
-    // Inspect User-Agent
-    const ua = req.headers['user-agent'] || '';
+    // Inspect User-Agent & Referer
+    const ua = String(req.headers['user-agent'] || '');
+    const referer = String(req.headers['referer'] || req.headers['referrer'] || '');
     const isIOS = /iPhone|iPad|iPod/i.test(ua);
     const isAndroid = /Android/i.test(ua);
     const isInstagram = /Instagram/i.test(ua);
-    const isTikTok = /TikTok|bytedance/i.test(ua);
-    const isFacebook = /FBAN|FBAV/i.test(ua);
+    const isTikTok = /TikTok|bytedance|musical_ly|ByteLocale|Trill/i.test(ua);
+    const isFacebook = /FBAN|FBAV|FB_IAB|FBIOS|FB4A|Messenger/i.test(ua);
     const isWhatsApp = /WhatsApp/i.test(ua);
-    const isInApp = isInstagram || isTikTok || isFacebook || isWhatsApp || /Line|Twitter|Snapchat|LinkedIn/i.test(ua);
+    const isInApp =
+      isInstagram ||
+      isTikTok ||
+      isFacebook ||
+      isWhatsApp ||
+      /Line|Twitter|Snapchat|LinkedIn|Telegram|Threads|Barcelona|Pinterest|MicroMessenger|wv\)|WebView/i.test(ua);
 
-    // Track analytics
-    link.clicks += 1;
-    if (isIOS) link.stats.iosClicks += 1;
-    else if (isAndroid) link.stats.androidClicks += 1;
-    else link.stats.desktopClicks += 1;
-
-    if (isInstagram) link.stats.inAppBreaks.instagram += 1;
-    else if (isTikTok) link.stats.inAppBreaks.tiktok += 1;
-    else if (isFacebook) link.stats.inAppBreaks.facebook += 1;
-    else if (isWhatsApp) link.stats.inAppBreaks.whatsapp += 1;
-    else if (isInApp) link.stats.inAppBreaks.other += 1;
-
-    if (link.targetMode === 'native_app' && link.platform !== 'generic') {
-      link.stats.appOpens += 1;
-    } else {
-      link.stats.browserEscapes += 1;
-    }
-    saveLinks(linksCache);
-
-    if (mysqlPool) {
-      mysqlPool
-        .query('UPDATE deep_links SET clicks = clicks + 1, updated_at = CURRENT_TIMESTAMP WHERE LOWER(slug) = ?', [slug.toLowerCase()])
-        .catch(() => {});
+    // Determine traffic source (User-Agent first, then Referer fallback)
+    let source: ClickAnalyticsDelta['source'] = null;
+    if (isInstagram || /instagram\.com/i.test(referer)) source = 'instagram';
+    else if (isTikTok || /tiktok\.com/i.test(referer)) source = 'tiktok';
+    else if (isFacebook || /facebook\.com|fb\.com|messenger\.com/i.test(referer)) source = 'facebook';
+    else if (isWhatsApp || /whatsapp\.com|wa\.me/i.test(referer)) source = 'whatsapp';
+    else if (
+      isInApp ||
+      /t\.co|twitter\.com|x\.com|linkedin\.com|threads\.net|t\.me|pinterest\.|youtube\.com|youtu\.be/i.test(referer)
+    ) {
+      source = 'other';
     }
 
     const finalTargetUrl = applyUtm(link.originalUrl, link.utm);
     const protocols = generateProtocols(finalTargetUrl, link.targetMode);
+    const isApp = protocols.platform !== 'generic' && link.targetMode !== 'system_browser';
+
+    const delta: ClickAnalyticsDelta = {
+      os: isIOS ? 'ios' : isAndroid ? 'android' : 'desktop',
+      source,
+      action: isIOS || isAndroid ? (isApp ? 'app_open' : 'browser_escape') : 'desktop_redirect',
+    };
+
+    // Track analytics in memory and persist atomically to DB
+    link.stats = applyClickDelta(normalizeLinkStats(link.stats), delta);
+    link.clicks = Number(link.clicks || 0) + 1;
+
+    const dbUpdated = await recordClickAnalyticsInDB(link.slug || slug, delta);
+    if (dbUpdated) {
+      link.clicks = dbUpdated.clicks;
+      link.stats = dbUpdated.stats;
+    }
+    saveLinks(linksCache);
 
     // If opened on Desktop browser, OR on standard mobile browser (not in-app) for generic websites: direct redirect
     if (!isIOS && !isAndroid) {
@@ -2658,7 +2809,6 @@ async function startServer() {
 
     // Prepare Smart Gateway HTML
     const sanitizedTitle = (link.title || 'Reindirizzamento...').replace(/"/g, '&quot;');
-    const isApp = protocols.platform !== 'generic' && link.targetMode !== 'system_browser';
 
     let primaryTarget = protocols.webFallback;
     if (isAndroid) {
@@ -2940,45 +3090,7 @@ async function startServer() {
       );
       if (Array.isArray(rows) && rows.length > 0) {
         linksCache = rows
-          .map((r: any) => {
-            let parsedData = r.data;
-            if (typeof parsedData === 'string') {
-              try { parsedData = JSON.parse(parsedData); } catch {}
-            }
-            if (parsedData && typeof parsedData === 'object') {
-              return {
-                ...parsedData,
-                userId: r.user_id || parsedData.userId || '',
-                clicks: typeof r.clicks === 'number' ? r.clicks : Number(r.clicks || 0),
-              };
-            }
-            let parsedStats = r.stats;
-            if (typeof parsedStats === 'string') {
-              try { parsedStats = JSON.parse(parsedStats); } catch {}
-            }
-            return {
-              id: r.id || `link_${r.slug}`,
-              slug: r.slug,
-              originalUrl: r.original_url || r.originalUrl,
-              platform: r.platform || detectPlatform(r.original_url || ''),
-              targetMode: r.target_mode || 'smart',
-              title: r.title || 'Deep Link',
-              folder: r.folder || r.project || '',
-              project: r.folder || r.project || '',
-              description: r.description || '',
-              imageUrl: r.image_url || '',
-              userId: r.user_id || '',
-              clicks: Number(r.clicks || 0),
-              stats: parsedStats || {
-                iosClicks: 0,
-                androidClicks: 0,
-                desktopClicks: 0,
-                inAppBreaks: { instagram: 0, tiktok: 0, facebook: 0, whatsapp: 0, other: 0 },
-                appOpens: 0,
-                browserEscapes: 0,
-              },
-            };
-          })
+          .map((r: any) => hydrateMySQLRow(r))
           .filter((l: any) => l && !SAMPLE_SLUGS.has((l.slug || '').toLowerCase()));
         saveLinks(linksCache);
       }
