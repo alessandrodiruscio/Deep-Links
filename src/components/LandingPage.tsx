@@ -33,7 +33,7 @@ interface LandingPageProps {
   onGoToDashboard: () => void;
   onOpenCreateModal: () => void;
   onOpenAuth: () => void;
-  onOpenUpgrade: () => void;
+  onOpenUpgrade: (interval?: 'monthly' | 'annual') => void;
   currentUser: UserProfile | null;
 }
 
@@ -93,6 +93,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
   // FAQ state
   const [openFaq, setOpenFaq] = useState<number | null>(0);
+  const [billingCycle, setBillingCycle] = useState<'monthly' | 'annual'>('annual');
 
   const isPro = currentUser?.plan === 'pro';
 
@@ -994,17 +995,45 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           PRICING SECTION: STRICTLY 2 TIERS (Free vs PRO)
          ========================================================================= */}
       <section className="max-w-4xl mx-auto space-y-10 scroll-mt-24">
-        <div className="text-center space-y-3">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-pink-50 dark:bg-pink-950/40 text-pink-700 dark:text-pink-400 text-xs font-semibold">
-            <Zap className="w-3.5 h-3.5" />
-            <span>Trasparenza Assoluta</span>
-          </div>
+        <div className="text-center space-y-4">
+          <p className="text-xs font-semibold text-pink-700 dark:text-pink-400">
+            Trasparenza Assoluta
+          </p>
           <h2 className="text-3xl sm:text-4xl font-black text-slate-900 dark:text-white tracking-tight">
             Due Soli Piani Semplici. Nessun Costo Nascosto.
           </h2>
           <p className="text-sm text-slate-600 dark:text-slate-400 max-w-lg mx-auto">
-            Inizia gratis con fino a 5 link per sempre, oppure passa alla versione PRO con link illimitati e dominio personalizzato via SamCart.
+            Inizia gratis con fino a 5 link per sempre, oppure passa a SmartJump Pro pagando in sicurezza con Stripe o PayPal.
           </p>
+
+          {/* Monthly / Annual Billing Switcher */}
+          <div className="pt-2 flex justify-center">
+            <div className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
+              <button
+                type="button"
+                onClick={() => setBillingCycle('monthly')}
+                className={`px-4 py-2 text-xs font-semibold rounded-lg transition-all cursor-pointer whitespace-nowrap ${
+                  billingCycle === 'monthly'
+                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                Mensile · 10 €/mese
+              </button>
+              <button
+                type="button"
+                onClick={() => setBillingCycle('annual')}
+                className={`px-4 py-2 text-xs font-semibold rounded-lg transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                  billingCycle === 'annual'
+                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <span>Annuale · 100 €/anno</span>
+                <span className="text-emerald-600 dark:text-emerald-400 font-bold">(-20 €)</span>
+              </button>
+            </div>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
@@ -1016,13 +1045,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <h3 className="text-xl font-bold text-slate-900 dark:text-white">Piano Free</h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400">Ideale per testare il servizio e per piccoli creator</p>
                 </div>
-                <span className="px-3 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-semibold">
-                  Gratis Sempre
+                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  Gratis sempre
                 </span>
               </div>
 
-              <div className="text-3xl font-black text-slate-900 dark:text-white">
-                0€ <span className="text-xs font-normal text-slate-500 dark:text-slate-400">/ per sempre</span>
+              <div className="text-3xl font-black text-slate-900 dark:text-white font-mono tabular-nums">
+                0 € <span className="text-xs font-sans font-normal text-slate-500 dark:text-slate-400">/ per sempre</span>
               </div>
 
               <ul className="space-y-3 text-xs text-slate-600 dark:text-slate-300 pt-2 border-t border-slate-100 dark:border-slate-800">
@@ -1044,7 +1073,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </li>
                 <li className="flex items-center gap-2.5 text-slate-400 dark:text-slate-500">
                   <span className="w-4 h-4 text-slate-300 dark:text-slate-600 font-bold shrink-0">✕</span>
-                  <span>Dominio personalizzato CNAME (esclusivo PRO)</span>
+                  <span>Deep link illimitati (esclusivo PRO)</span>
                 </li>
               </ul>
             </div>
@@ -1057,14 +1086,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </button>
           </div>
 
-          {/* PRO TIER (SamCart Integration) */}
+          {/* PRO TIER (Stripe & PayPal Checkout) */}
           <div className="relative p-7 bg-white dark:bg-slate-900 border-2 border-pink-500 rounded-3xl space-y-6 shadow-xl shadow-pink-500/10 flex flex-col justify-between">
-            <div className="absolute -top-3.5 right-6 px-3.5 py-0.5 bg-gradient-to-r from-purple-600 via-pink-600 to-amber-500 text-white font-bold text-xs rounded-full shadow-md uppercase tracking-wider">
-              Consigliato
-            </div>
-
             <div className="space-y-4">
-              <div className="flex justify-between items-start">
+              <div className="flex justify-between items-start gap-2">
                 <div>
                   <h3 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
                     Piano PRO
@@ -1072,10 +1097,23 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </h3>
                   <p className="text-xs text-pink-600 dark:text-pink-400 font-medium">Massima potenza senza alcun limite</p>
                 </div>
+                <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
+                  {billingCycle === 'annual' ? '2 mesi gratis' : 'Disdici quando vuoi'}
+                </span>
               </div>
 
-              <div className="text-3xl font-black text-slate-900 dark:text-white">
-                Accesso PRO <span className="text-xs font-normal text-slate-500 dark:text-slate-400">tramite SamCart</span>
+              <div>
+                <div className="text-3xl font-black text-slate-900 dark:text-white font-mono tabular-nums">
+                  {billingCycle === 'annual' ? '100 €' : '10 €'}{' '}
+                  <span className="text-xs font-sans font-normal text-slate-500 dark:text-slate-400">
+                    {billingCycle === 'annual' ? '/ anno (8,33 €/mese)' : '/ mese'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                  {billingCycle === 'annual'
+                    ? 'Oppure 10 €/mese · Pagamento sicuro con Stripe o PayPal'
+                    : 'Oppure 100 €/anno (risparmi 20 €) · Stripe o PayPal'}
+                </p>
               </div>
 
               <ul className="space-y-3 text-xs text-slate-700 dark:text-slate-200 pt-2 border-t border-slate-100 dark:border-slate-800">
@@ -1089,11 +1127,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </li>
                 <li className="flex items-center gap-2.5">
                   <Check className="w-4 h-4 text-pink-600 dark:text-pink-400 shrink-0" />
-                  <span>Dominio personalizzato (<code className="text-pink-600 font-semibold">link.tuosito.it</code>)</span>
+                  <span>Cartelle, note coupon e QR Code illimitati</span>
                 </li>
                 <li className="flex items-center gap-2.5">
                   <Check className="w-4 h-4 text-pink-600 dark:text-pink-400 shrink-0" />
-                  <span>Attivazione immediata automatica con <strong>Webhook SamCart</strong></span>
+                  <span>Attivazione immediata con <strong>Stripe (Carta / Apple Pay)</strong> o <strong>PayPal</strong></span>
                 </li>
                 <li className="flex items-center gap-2.5">
                   <Check className="w-4 h-4 text-pink-600 dark:text-pink-400 shrink-0" />
@@ -1103,11 +1141,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </div>
 
             <button
-              onClick={onOpenUpgrade}
+              onClick={() => onOpenUpgrade(billingCycle)}
               className="w-full py-3.5 px-4 bg-gradient-to-r from-purple-600 via-pink-600 to-amber-500 hover:opacity-95 text-white font-bold text-sm rounded-xl transition-all shadow-lg shadow-pink-500/25 flex items-center justify-center gap-2 cursor-pointer"
             >
-              <span>Acquista Piano PRO con SamCart</span>
-              <ExternalLink className="w-4 h-4" />
+              <span>
+                Passa a PRO — {billingCycle === 'annual' ? '100 €/anno' : '10 €/mese'}
+              </span>
+              <ArrowRight className="w-4 h-4" />
             </button>
           </div>
         </div>

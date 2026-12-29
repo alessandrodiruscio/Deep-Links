@@ -61,6 +61,9 @@ export interface UserProfile {
   status: 'active' | 'canceled' | 'past_due';
   maxLinks: number;
   currentLinkCount?: number;
+  billingProvider?: string;
+  billingInterval?: 'monthly' | 'annual' | '';
+  hasStripeCustomer?: boolean;
   createdAt?: string;
 }
 

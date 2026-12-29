@@ -7,6 +7,7 @@ import { SmartJumpLogo } from './SmartJumpLogo';
 interface HeaderProps {
   currentTab: 'links' | 'analytics';
   onTabChange: (tab: 'links' | 'analytics') => void;
+  onLogoClick?: () => void;
   onOpenCreateModal: () => void;
   currentUser: UserProfile | null;
   onOpenAuth: (mode?: 'login' | 'register') => void;
@@ -17,6 +18,7 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({
   currentTab,
   onTabChange,
+  onLogoClick,
   onOpenCreateModal,
   currentUser,
   onOpenAuth,
@@ -29,6 +31,7 @@ export const Header: React.FC<HeaderProps> = ({
   const isPro = currentUser?.plan === 'pro';
 
   const handleLogoClick = () => {
+    if (onLogoClick) onLogoClick();
     if (!currentUser) {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } else {
@@ -163,7 +166,7 @@ export const Header: React.FC<HeaderProps> = ({
                       className="w-full text-left px-3 py-2 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
                     >
                       <Zap className="w-3.5 h-3.5 text-pink-500" />
-                      <span>{isPro ? 'Dettagli Piano PRO' : 'Passa a PRO (SamCart)'}</span>
+                      <span>{isPro ? 'Piano & Fatturazione' : 'Passa a PRO'}</span>
                     </button>
 
                     <button

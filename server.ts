@@ -16,7 +16,104 @@ import { INITIAL_SAMPLE_LINKS } from './src/lib/sampleLinks';
 import { DeepLink } from './src/types/deepLink';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'deepdirect_jwt_secret_9482f7192a01';
-let samcartCheckoutUrl = process.env.SAMCART_CHECKOUT_URL || 'https://checkout.samcart.com/products/deepdirect-pro';
+
+type BillingInterval = 'monthly' | 'annual';
+
+const PRO_PLANS: Record<
+  BillingInterval,
+  {
+    interval: BillingInterval;
+    stripeInterval: 'month' | 'year';
+    amountCents: number;
+    amountDecimal: string;
+    currency: 'eur';
+    currencyUpper: 'EUR';
+    label: string;
+    description: string;
+  }
+> = {
+  monthly: {
+    interval: 'monthly',
+    stripeInterval: 'month',
+    amountCents: 1000,
+    amountDecimal: '10.00',
+    currency: 'eur',
+    currencyUpper: 'EUR',
+    label: 'SmartJump Pro — Mensile',
+    description: 'Abbonamento mensile SmartJump Pro (10 €/mese)',
+  },
+  annual: {
+    interval: 'annual',
+    stripeInterval: 'year',
+    amountCents: 10000,
+    amountDecimal: '100.00',
+    currency: 'eur',
+    currencyUpper: 'EUR',
+    label: 'SmartJump Pro — Annuale',
+    description: 'Abbonamento annuale SmartJump Pro (100 €/anno · risparmi 20 €)',
+  },
+};
+
+function getPayPalApiBase(): string {
+  return (process.env.PAYPAL_MODE || 'live').toLowerCase() === 'sandbox'
+    ? 'https://api-m.sandbox.paypal.com'
+    : 'https://api-m.paypal.com';
+}
+
+function getSafeRequestOrigin(req: Request): string {
+  const envUrl = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  if (envUrl && /^https?:\/\//i.test(envUrl)) {
+    return envUrl;
+  }
+  const protoHeader = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+  const proto = protoHeader === 'http' ? 'http' : 'https';
+  const host = String(req.headers['x-forwarded-host'] || req.get('host') || 'localhost:3000').split(',')[0].trim();
+  return `${proto}://${host}`;
+}
+
+function verifyStripeWebhookSignature(rawBody: string, signatureHeader: string, secret: string): boolean {
+  if (!rawBody || !signatureHeader || !secret) return false;
+  const parts = signatureHeader.split(',').map((p) => p.trim());
+  const timestampPart = parts.find((p) => p.startsWith('t='));
+  const signatures = parts.filter((p) => p.startsWith('v1=')).map((p) => p.slice(3));
+  if (!timestampPart || signatures.length === 0) return false;
+
+  const timestamp = Number(timestampPart.slice(2));
+  if (!Number.isFinite(timestamp)) return false;
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (Math.abs(nowSec - timestamp) > 300) return false;
+
+  const expected = crypto.createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest('hex');
+  const expectedBuf = Buffer.from(expected, 'utf8');
+
+  return signatures.some((sig) => {
+    const sigBuf = Buffer.from(sig, 'utf8');
+    if (sigBuf.length !== expectedBuf.length) return false;
+    return crypto.timingSafeEqual(expectedBuf, sigBuf);
+  });
+}
+
+async function getPayPalAccessToken(): Promise<string> {
+  const clientId = (process.env.PAYPAL_CLIENT_ID || '').trim();
+  const clientSecret = (process.env.PAYPAL_CLIENT_SECRET || '').trim();
+  if (!clientId || !clientSecret) {
+    throw new Error('PayPal non è ancora configurato sul server.');
+  }
+  const auth = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
+  const res = await fetch(`${getPayPalApiBase()}/v1/oauth2/token`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Basic ${auth}`,
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: 'grant_type=client_credentials',
+  });
+  const data: any = await res.json().catch(() => ({}));
+  if (!res.ok || !data.access_token) {
+    throw new Error(data.error_description || 'Errore autenticazione PayPal');
+  }
+  return data.access_token;
+}
 
 // 1. Direct PostgreSQL Auto-Detection (Injected by Vercel Marketplace Supabase)
 const POSTGRES_URL =
@@ -146,6 +243,23 @@ async function ensureMySQLTableExists(): Promise<boolean> {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
 
+    // Ensure payments ledger table exists
+    await mysqlPool.query(`
+      CREATE TABLE IF NOT EXISTS payments (
+        id VARCHAR(64) PRIMARY KEY,
+        user_id VARCHAR(64) NOT NULL DEFAULT '',
+        email VARCHAR(191) NOT NULL DEFAULT '',
+        provider VARCHAR(32) NOT NULL,
+        external_id VARCHAR(191) UNIQUE NOT NULL,
+        billing_interval VARCHAR(32) NOT NULL DEFAULT 'monthly',
+        amount_cents INT NOT NULL DEFAULT 0,
+        currency VARCHAR(16) NOT NULL DEFAULT 'EUR',
+        status VARCHAR(32) NOT NULL DEFAULT 'completed',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_payments_user_id (user_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+
     // Ensure user_id column exists in deep_links
     try {
       const [cols]: any = await mysqlPool.query("SHOW COLUMNS FROM deep_links LIKE 'user_id';");
@@ -153,6 +267,23 @@ async function ensureMySQLTableExists(): Promise<boolean> {
         await mysqlPool.query("ALTER TABLE deep_links ADD COLUMN user_id VARCHAR(64) DEFAULT '';");
       }
     } catch {}
+
+    // Ensure billing columns exist on users
+    const userBillingCols: Array<[string, string]> = [
+      ['billing_provider', "VARCHAR(32) DEFAULT ''"],
+      ['billing_interval', "VARCHAR(32) DEFAULT ''"],
+      ['stripe_customer_id', "VARCHAR(128) DEFAULT ''"],
+      ['stripe_subscription_id', "VARCHAR(128) DEFAULT ''"],
+      ['paypal_order_id', "VARCHAR(128) DEFAULT ''"],
+    ];
+    for (const [colName, colDef] of userBillingCols) {
+      try {
+        const [cols]: any = await mysqlPool.query(`SHOW COLUMNS FROM users LIKE '${colName}';`);
+        if (!Array.isArray(cols) || cols.length === 0) {
+          await mysqlPool.query(`ALTER TABLE users ADD COLUMN ${colName} ${colDef};`);
+        }
+      } catch {}
+    }
 
     mysqlTableEnsured = true;
     return true;
@@ -436,7 +567,15 @@ async function startServer() {
   const PORT = process.env.PORT || 3000;
   const isProd = process.env.NODE_ENV === 'production';
 
-  app.use(express.json());
+  app.use(
+    express.json({
+      verify: (req: any, _res, buf) => {
+        if (req.originalUrl?.includes('/api/webhooks/stripe')) {
+          req.rawBody = buf.toString('utf8');
+        }
+      },
+    })
+  );
   app.use(express.static(path.resolve(__dirname, 'public')));
 
   // -------------------------------------------------------------
@@ -699,6 +838,9 @@ async function startServer() {
       status: authUser.status,
       maxLinks: Number(authUser.max_links || 5),
       currentLinkCount,
+      billingProvider: authUser.billing_provider || '',
+      billingInterval: authUser.billing_interval || '',
+      hasStripeCustomer: Boolean(authUser.stripe_customer_id),
     });
   });
 
@@ -865,105 +1007,468 @@ async function startServer() {
   });
 
   // -------------------------------------------------------------
-  // SAMCART INTEGRATION & WEBHOOKS
+  // STRIPE & PAYPAL BILLING ENDPOINTS (10 EUR/mese · 100 EUR/anno)
   // -------------------------------------------------------------
 
-  // Get / update SamCart checkout URL
-  app.get('/api/samcart-config', (req: Request, res: Response) => {
-    res.json({ checkoutUrl: samcartCheckoutUrl });
-  });
+  const activateProSubscription = async (params: {
+    userId?: string;
+    email?: string;
+    provider: 'stripe' | 'paypal';
+    externalId: string;
+    interval: BillingInterval;
+    amountCents: number;
+    stripeCustomerId?: string;
+    stripeSubscriptionId?: string;
+    paypalOrderId?: string;
+  }) => {
+    if (!mysqlPool) return;
+    await ensureMySQLTableExists();
 
-  app.post('/api/samcart-config', (req: Request, res: Response) => {
-    const { checkoutUrl } = req.body || {};
-    if (checkoutUrl && typeof checkoutUrl === 'string') {
-      samcartCheckoutUrl = checkoutUrl.trim();
-    }
-    res.json({ success: true, checkoutUrl: samcartCheckoutUrl });
-  });
+    const cleanEmail = (params.email || '').trim().toLowerCase();
+    const cleanUserId = (params.userId || '').trim();
 
-  // SamCart Webhook Endpoint (Auto-creates PRO accounts or upgrades existing users)
-  app.post('/api/webhooks/samcart', async (req: Request, res: Response) => {
-    const payload = req.body || {};
-    console.log('[SamCart Webhook Received]:', JSON.stringify(payload, null, 2));
-
-    const eventType = (payload.type || payload.event || payload.action || 'order.created').toLowerCase();
-
-    // Extract customer email & details
-    const customerEmail = (
-      payload.customer?.email ||
-      payload.order?.customer_email ||
-      payload.email ||
-      payload.customer_email ||
-      payload.data?.customer?.email ||
-      ''
-    ).trim().toLowerCase();
-
-    const customerName = (
-      payload.customer?.first_name ||
-      payload.order?.first_name ||
-      payload.first_name ||
-      'Cliente SamCart'
-    ).trim();
-
-    const orderId = String(payload.order?.id || payload.order_id || payload.id || `sc_${Date.now()}`);
-
-    if (!customerEmail) {
-      return res.status(400).json({ error: 'Missing customer email in webhook payload' });
+    if (cleanUserId) {
+      await mysqlPool.query(
+        `UPDATE users
+         SET plan = 'pro',
+             status = 'active',
+             max_links = 999999,
+             billing_provider = ?,
+             billing_interval = ?,
+             stripe_customer_id = COALESCE(NULLIF(?, ''), stripe_customer_id),
+             stripe_subscription_id = COALESCE(NULLIF(?, ''), stripe_subscription_id),
+             paypal_order_id = COALESCE(NULLIF(?, ''), paypal_order_id),
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?`,
+        [
+          params.provider,
+          params.interval,
+          params.stripeCustomerId || '',
+          params.stripeSubscriptionId || '',
+          params.paypalOrderId || '',
+          cleanUserId,
+        ]
+      );
+    } else if (cleanEmail) {
+      await mysqlPool.query(
+        `UPDATE users
+         SET plan = 'pro',
+             status = 'active',
+             max_links = 999999,
+             billing_provider = ?,
+             billing_interval = ?,
+             stripe_customer_id = COALESCE(NULLIF(?, ''), stripe_customer_id),
+             stripe_subscription_id = COALESCE(NULLIF(?, ''), stripe_subscription_id),
+             paypal_order_id = COALESCE(NULLIF(?, ''), paypal_order_id),
+             updated_at = CURRENT_TIMESTAMP
+         WHERE LOWER(email) = ?`,
+        [
+          params.provider,
+          params.interval,
+          params.stripeCustomerId || '',
+          params.stripeSubscriptionId || '',
+          params.paypalOrderId || '',
+          cleanEmail,
+        ]
+      );
     }
 
     try {
-      await ensureMySQLTableExists();
-
-      // Check if cancellation or refund
-      const isCancelOrRefund =
-        eventType.includes('cancel') ||
-        eventType.includes('refund') ||
-        eventType.includes('delinquent') ||
-        eventType.includes('failed');
-
-      // 1. Look for existing user
-      const [existing]: any = await mysqlPool!.query(
-        'SELECT * FROM users WHERE LOWER(email) = ? LIMIT 1',
-        [customerEmail]
+      const paymentId = `pay_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+      await mysqlPool.query(
+        `INSERT IGNORE INTO payments (id, user_id, email, provider, external_id, billing_interval, amount_cents, currency, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'EUR', 'completed')`,
+        [
+          paymentId,
+          cleanUserId,
+          cleanEmail,
+          params.provider,
+          params.externalId,
+          params.interval,
+          params.amountCents,
+        ]
       );
+    } catch (err) {
+      console.warn('Payment ledger insert warning:', err);
+    }
+  };
 
-      if (Array.isArray(existing) && existing.length > 0) {
-        if (isCancelOrRefund) {
-          // Downgrade to Free
-          await mysqlPool!.query(
-            'UPDATE users SET plan = "free", status = "canceled", max_links = 5, updated_at = CURRENT_TIMESTAMP WHERE LOWER(email) = ?',
-            [customerEmail]
-          );
-          console.log(`[SamCart Webhook] Downgraded ${customerEmail} to Free.`);
-        } else {
-          // Upgrade to PRO
-          await mysqlPool!.query(
-            'UPDATE users SET plan = "pro", status = "active", max_links = 999999, samcart_order_id = ?, updated_at = CURRENT_TIMESTAMP WHERE LOWER(email) = ?',
-            [orderId, customerEmail]
-          );
-          console.log(`[SamCart Webhook] Upgraded ${customerEmail} to PRO.`);
+  // Public safe billing config (never leaks secrets)
+  app.get('/api/billing/config', (_req: Request, res: Response) => {
+    const stripeConfigured = Boolean((process.env.STRIPE_SECRET_KEY || '').trim());
+    const paypalClientId = (process.env.PAYPAL_CLIENT_ID || '').trim();
+    const paypalSecretConfigured = Boolean((process.env.PAYPAL_CLIENT_SECRET || '').trim());
+    const paypalConfigured = Boolean(paypalClientId && paypalSecretConfigured);
+
+    res.json({
+      currency: 'EUR',
+      plans: {
+        monthly: { amount: 10, label: 'Mensile', interval: 'monthly' },
+        annual: { amount: 100, label: 'Annuale', interval: 'annual', savings: 20 },
+      },
+      stripeConfigured,
+      paypalConfigured,
+      paypalClientId: paypalConfigured ? paypalClientId : '',
+      paypalMode: (process.env.PAYPAL_MODE || 'live').toLowerCase() === 'sandbox' ? 'sandbox' : 'live',
+    });
+  });
+
+  // Create Stripe Checkout Session (authenticated, server-enforced price)
+  app.post('/api/billing/stripe/checkout-session', async (req: Request, res: Response) => {
+    const authUser = await getAuthUser(req);
+    if (!authUser) {
+      return res.status(401).json({ error: 'Accedi al tuo account per procedere con il pagamento.' });
+    }
+
+    const stripeSecretKey = (process.env.STRIPE_SECRET_KEY || '').trim();
+    if (!stripeSecretKey) {
+      return res.status(503).json({
+        error: 'Stripe non è ancora configurato. Aggiungi STRIPE_SECRET_KEY nelle variabili d’ambiente del server.',
+        code: 'STRIPE_NOT_CONFIGURED',
+      });
+    }
+
+    const intervalRaw = String(req.body?.interval || 'monthly').toLowerCase();
+    if (intervalRaw !== 'monthly' && intervalRaw !== 'annual') {
+      return res.status(400).json({ error: 'Piano non valido. Scegli mensile (10 €) o annuale (100 €).' });
+    }
+    const plan = PRO_PLANS[intervalRaw as BillingInterval];
+    const origin = getSafeRequestOrigin(req);
+
+    const configuredPriceId =
+      plan.interval === 'annual'
+        ? (process.env.STRIPE_PRICE_ID_ANNUAL || '').trim()
+        : (process.env.STRIPE_PRICE_ID_MONTHLY || '').trim();
+
+    const form = new URLSearchParams();
+    form.set('mode', 'subscription');
+    form.set('success_url', `${origin}/?checkout=success&provider=stripe&session_id={CHECKOUT_SESSION_ID}`);
+    form.set('cancel_url', `${origin}/?checkout=canceled&provider=stripe`);
+    form.set('client_reference_id', authUser.id);
+    form.set('customer_email', authUser.email);
+    form.set('allow_promotion_codes', 'true');
+    form.set('metadata[userId]', authUser.id);
+    form.set('metadata[email]', authUser.email);
+    form.set('metadata[interval]', plan.interval);
+    form.set('subscription_data[metadata][userId]', authUser.id);
+    form.set('subscription_data[metadata][email]', authUser.email);
+    form.set('subscription_data[metadata][interval]', plan.interval);
+
+    if (configuredPriceId) {
+      form.set('line_items[0][price]', configuredPriceId);
+      form.set('line_items[0][quantity]', '1');
+    } else {
+      form.set('line_items[0][price_data][currency]', plan.currency);
+      form.set('line_items[0][price_data][unit_amount]', String(plan.amountCents));
+      form.set('line_items[0][price_data][recurring][interval]', plan.stripeInterval);
+      form.set('line_items[0][price_data][product_data][name]', plan.label);
+      form.set('line_items[0][price_data][product_data][description]', plan.description);
+      form.set('line_items[0][quantity]', '1');
+    }
+
+    try {
+      const stripeRes = await fetch('https://api.stripe.com/v1/checkout/sessions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${stripeSecretKey}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: form.toString(),
+      });
+      const data: any = await stripeRes.json().catch(() => ({}));
+      if (!stripeRes.ok || !data.url) {
+        return res.status(502).json({
+          error: data.error?.message || 'Impossibile creare la sessione di pagamento Stripe.',
+        });
+      }
+      return res.json({ url: data.url, sessionId: data.id });
+    } catch (err: any) {
+      console.error('Stripe checkout session error:', err);
+      return res.status(500).json({ error: 'Errore di connessione con Stripe. Riprova tra poco.' });
+    }
+  });
+
+  // Verify Stripe Checkout Session upon return and unlock PRO
+  app.get('/api/billing/stripe/verify-session', async (req: Request, res: Response) => {
+    const authUser = await getAuthUser(req);
+    if (!authUser) {
+      return res.status(401).json({ error: 'Autenticazione richiesta' });
+    }
+
+    const stripeSecretKey = (process.env.STRIPE_SECRET_KEY || '').trim();
+    if (!stripeSecretKey) {
+      return res.status(503).json({ error: 'Stripe non configurato sul server.' });
+    }
+
+    const sessionId = String(req.query.session_id || '').trim();
+    if (!/^cs_(test|live)_[A-Za-z0-9_]+$/.test(sessionId)) {
+      return res.status(400).json({ error: 'ID sessione Stripe non valido.' });
+    }
+
+    try {
+      const stripeRes = await fetch(
+        `https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}`,
+        {
+          headers: { Authorization: `Bearer ${stripeSecretKey}` },
         }
-      } else {
-        // Create new user
-        const newUserId = `usr_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-        const defaultPassword = `Pro${Math.random().toString(36).substring(2, 8)}!`;
-        const passwordHash = await bcrypt.hash(defaultPassword, 10);
-
-        const plan = isCancelOrRefund ? 'free' : 'pro';
-        const maxLinks = isCancelOrRefund ? 5 : 999999;
-        const status = isCancelOrRefund ? 'canceled' : 'active';
-
-        await mysqlPool!.query(
-          'INSERT INTO users (id, email, password_hash, name, plan, status, max_links, samcart_order_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-          [newUserId, customerEmail, passwordHash, customerName, plan, status, maxLinks, orderId]
-        );
-        console.log(`[SamCart Webhook] Created new ${plan.toUpperCase()} user for ${customerEmail}.`);
+      );
+      const session: any = await stripeRes.json().catch(() => ({}));
+      if (!stripeRes.ok || !session.id) {
+        return res.status(400).json({ error: 'Impossibile verificare la sessione Stripe.' });
       }
 
-      return res.status(200).json({ success: true, received: true, email: customerEmail });
+      const sessionEmail = String(session.customer_email || session.customer_details?.email || '').toLowerCase();
+      const belongsToUser =
+        session.client_reference_id === authUser.id ||
+        session.metadata?.userId === authUser.id ||
+        (sessionEmail && sessionEmail === String(authUser.email || '').toLowerCase());
+
+      if (!belongsToUser) {
+        return res.status(403).json({ error: 'Questa sessione di pagamento non appartiene al tuo account.' });
+      }
+
+      if (session.payment_status !== 'paid') {
+        return res.status(402).json({ error: 'Il pagamento non risulta ancora completato.', status: session.payment_status });
+      }
+
+      const interval: BillingInterval = session.metadata?.interval === 'annual' ? 'annual' : 'monthly';
+      const amountCents = Number(session.amount_total || PRO_PLANS[interval].amountCents);
+
+      await activateProSubscription({
+        userId: authUser.id,
+        email: authUser.email,
+        provider: 'stripe',
+        externalId: session.id,
+        interval,
+        amountCents,
+        stripeCustomerId: typeof session.customer === 'string' ? session.customer : '',
+        stripeSubscriptionId: typeof session.subscription === 'string' ? session.subscription : '',
+      });
+
+      return res.json({ success: true, plan: 'pro', interval, provider: 'stripe' });
     } catch (err: any) {
-      console.error('SamCart webhook processing error:', err);
-      return res.status(500).json({ error: err.message });
+      console.error('Stripe verify-session error:', err);
+      return res.status(500).json({ error: 'Errore durante la verifica del pagamento Stripe.' });
+    }
+  });
+
+  // Stripe Customer Billing Portal (for existing Stripe PRO subscribers)
+  app.post('/api/billing/stripe/portal', async (req: Request, res: Response) => {
+    const authUser = await getAuthUser(req);
+    if (!authUser) {
+      return res.status(401).json({ error: 'Autenticazione richiesta' });
+    }
+    const stripeSecretKey = (process.env.STRIPE_SECRET_KEY || '').trim();
+    if (!stripeSecretKey) {
+      return res.status(503).json({ error: 'Stripe non configurato sul server.' });
+    }
+    const customerId = String(authUser.stripe_customer_id || '').trim();
+    if (!customerId) {
+      return res.status(400).json({ error: 'Nessun abbonamento Stripe collegato a questo account.' });
+    }
+
+    try {
+      const origin = getSafeRequestOrigin(req);
+      const form = new URLSearchParams();
+      form.set('customer', customerId);
+      form.set('return_url', `${origin}/`);
+      const stripeRes = await fetch('https://api.stripe.com/v1/billing_portal/sessions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${stripeSecretKey}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: form.toString(),
+      });
+      const data: any = await stripeRes.json().catch(() => ({}));
+      if (!stripeRes.ok || !data.url) {
+        return res.status(502).json({ error: data.error?.message || 'Impossibile aprire il portale di fatturazione.' });
+      }
+      return res.json({ url: data.url });
+    } catch (err: any) {
+      console.error('Stripe billing portal error:', err);
+      return res.status(500).json({ error: 'Errore durante apertura portale Stripe.' });
+    }
+  });
+
+  // Stripe Webhook (HMAC-SHA256 verified)
+  app.post('/api/webhooks/stripe', async (req: Request, res: Response) => {
+    const webhookSecret = (process.env.STRIPE_WEBHOOK_SECRET || '').trim();
+    if (!webhookSecret) {
+      return res.status(503).json({ error: 'STRIPE_WEBHOOK_SECRET non configurato.' });
+    }
+
+    const sigHeader = String(req.headers['stripe-signature'] || '');
+    const rawBody = (req as any).rawBody || '';
+    if (!verifyStripeWebhookSignature(rawBody, sigHeader, webhookSecret)) {
+      return res.status(400).json({ error: 'Firma webhook Stripe non valida.' });
+    }
+
+    const event = req.body || {};
+    const eventType = String(event.type || '');
+    const obj = event.data?.object || {};
+
+    try {
+      if (eventType === 'checkout.session.completed' && obj.payment_status === 'paid') {
+        const interval: BillingInterval = obj.metadata?.interval === 'annual' ? 'annual' : 'monthly';
+        await activateProSubscription({
+          userId: String(obj.client_reference_id || obj.metadata?.userId || ''),
+          email: String(obj.customer_email || obj.customer_details?.email || obj.metadata?.email || ''),
+          provider: 'stripe',
+          externalId: String(obj.id || `evt_${Date.now()}`),
+          interval,
+          amountCents: Number(obj.amount_total || PRO_PLANS[interval].amountCents),
+          stripeCustomerId: typeof obj.customer === 'string' ? obj.customer : '',
+          stripeSubscriptionId: typeof obj.subscription === 'string' ? obj.subscription : '',
+        });
+      } else if (eventType === 'customer.subscription.deleted' && mysqlPool) {
+        const subId = String(obj.id || '');
+        const customerId = String(obj.customer || '');
+        await ensureMySQLTableExists();
+        if (subId) {
+          await mysqlPool.query(
+            `UPDATE users SET plan = 'free', status = 'canceled', max_links = 5, updated_at = CURRENT_TIMESTAMP
+             WHERE stripe_subscription_id = ? OR (stripe_customer_id != '' AND stripe_customer_id = ?)`,
+            [subId, customerId]
+          );
+        }
+      }
+      return res.json({ received: true });
+    } catch (err: any) {
+      console.error('Stripe webhook handling error:', err);
+      return res.status(500).json({ error: 'Errore gestione evento Stripe.' });
+    }
+  });
+
+  // Create PayPal Order (authenticated, server-enforced EUR price)
+  app.post('/api/billing/paypal/create-order', async (req: Request, res: Response) => {
+    const authUser = await getAuthUser(req);
+    if (!authUser) {
+      return res.status(401).json({ error: 'Accedi al tuo account per procedere con PayPal.' });
+    }
+
+    const intervalRaw = String(req.body?.interval || 'monthly').toLowerCase();
+    if (intervalRaw !== 'monthly' && intervalRaw !== 'annual') {
+      return res.status(400).json({ error: 'Piano non valido. Scegli mensile (10 €) o annuale (100 €).' });
+    }
+    const plan = PRO_PLANS[intervalRaw as BillingInterval];
+
+    try {
+      const accessToken = await getPayPalAccessToken();
+      const origin = getSafeRequestOrigin(req);
+      const orderRes = await fetch(`${getPayPalApiBase()}/v2/checkout/orders`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          intent: 'CAPTURE',
+          purchase_units: [
+            {
+              reference_id: plan.interval,
+              custom_id: authUser.id,
+              description: plan.description,
+              amount: {
+                currency_code: plan.currencyUpper,
+                value: plan.amountDecimal,
+              },
+            },
+          ],
+          application_context: {
+            brand_name: 'SmartJump',
+            locale: 'it-IT',
+            landing_page: 'LOGIN',
+            user_action: 'PAY_NOW',
+            return_url: `${origin}/?checkout=success&provider=paypal`,
+            cancel_url: `${origin}/?checkout=canceled&provider=paypal`,
+          },
+        }),
+      });
+
+      const order: any = await orderRes.json().catch(() => ({}));
+      if (!orderRes.ok || !order.id) {
+        return res.status(502).json({
+          error: order.message || 'Impossibile creare l’ordine PayPal.',
+        });
+      }
+
+      const approveLink = Array.isArray(order.links)
+        ? order.links.find((l: any) => l.rel === 'approve')?.href || ''
+        : '';
+
+      return res.json({ id: order.id, approveUrl: approveLink });
+    } catch (err: any) {
+      const notConfigured = String(err?.message || '').includes('non è ancora configurato');
+      return res.status(notConfigured ? 503 : 500).json({
+        error: err?.message || 'Errore durante la creazione dell’ordine PayPal.',
+        code: notConfigured ? 'PAYPAL_NOT_CONFIGURED' : 'PAYPAL_ERROR',
+      });
+    }
+  });
+
+  // Capture & verify PayPal Order on server and unlock PRO
+  app.post('/api/billing/paypal/capture-order', async (req: Request, res: Response) => {
+    const authUser = await getAuthUser(req);
+    if (!authUser) {
+      return res.status(401).json({ error: 'Autenticazione richiesta' });
+    }
+
+    const orderId = String(req.body?.orderId || '').trim();
+    if (!/^[A-Za-z0-9_-]{6,64}$/.test(orderId)) {
+      return res.status(400).json({ error: 'ID ordine PayPal non valido.' });
+    }
+
+    try {
+      const accessToken = await getPayPalAccessToken();
+      const captureRes = await fetch(
+        `${getPayPalApiBase()}/v2/checkout/orders/${encodeURIComponent(orderId)}/capture`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+          },
+        }
+      );
+
+      const data: any = await captureRes.json().catch(() => ({}));
+      if (!captureRes.ok || data.status !== 'COMPLETED') {
+        return res.status(402).json({
+          error: data.message || 'Il pagamento PayPal non è stato completato.',
+          status: data.status || 'FAILED',
+        });
+      }
+
+      const unit = data.purchase_units?.[0];
+      const capture = unit?.payments?.captures?.[0];
+      const paidCurrency = String(capture?.amount?.currency_code || '').toUpperCase();
+      const paidValue = Number(capture?.amount?.value || 0);
+      const customId = String(capture?.custom_id || unit?.custom_id || '');
+
+      if (customId && customId !== authUser.id) {
+        return res.status(403).json({ error: 'Questo ordine PayPal non appartiene al tuo account.' });
+      }
+      if (paidCurrency !== 'EUR' || (Math.abs(paidValue - 10) > 0.01 && Math.abs(paidValue - 100) > 0.01)) {
+        return res.status(400).json({ error: 'Importo o valuta del pagamento non validi.' });
+      }
+
+      const interval: BillingInterval = Math.abs(paidValue - 100) <= 0.01 ? 'annual' : 'monthly';
+
+      await activateProSubscription({
+        userId: authUser.id,
+        email: authUser.email,
+        provider: 'paypal',
+        externalId: String(capture?.id || orderId),
+        interval,
+        amountCents: Math.round(paidValue * 100),
+        paypalOrderId: orderId,
+      });
+
+      return res.json({ success: true, plan: 'pro', interval, provider: 'paypal' });
+    } catch (err: any) {
+      console.error('PayPal capture-order error:', err);
+      return res.status(500).json({ error: err?.message || 'Errore durante la conferma del pagamento PayPal.' });
     }
   });
 

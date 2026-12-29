@@ -12,7 +12,7 @@ import { LinkGeneratorModal } from './components/LinkGeneratorModal';
 import { QrCodeModal } from './components/QrCodeModal';
 import { LinkStatsModal } from './components/LinkStatsModal';
 import { AuthModal, AuthModalMode } from './components/AuthModal';
-import { UpgradeProModal } from './components/UpgradeProModal';
+import { CheckoutPage, BillingInterval, CheckoutReturnState } from './components/CheckoutPage';
 import { LandingPage } from './components/LandingPage';
 import { PREDEFINED_SAMPLE_SLUGS } from './lib/sampleLinks';
 import { DeepLink, UserProfile } from './types/deepLink';
@@ -116,9 +116,26 @@ function AppInner() {
   });
 
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
-  const [isUpgradeModalOpen, setIsUpgradeModalOpen] = useState(false);
+  const [isCheckoutOpen, setIsCheckoutOpen] = useState<boolean>(() => {
+    if (typeof window !== 'undefined') {
+      const p = window.location.pathname.toLowerCase();
+      const params = new URLSearchParams(window.location.search);
+      return p === '/checkout' || Boolean(params.get('checkout'));
+    }
+    return false;
+  });
+  const [checkoutInterval, setCheckoutInterval] = useState<BillingInterval>('annual');
+  const [checkoutReturnState, setCheckoutReturnState] = useState<CheckoutReturnState>({ status: 'idle' });
   const [authModalMode, setAuthModalMode] = useState<AuthModalMode>('login');
   const [pendingResetToken, setPendingResetToken] = useState<string>('');
+
+  const openCheckout = (interval: BillingInterval = 'annual') => {
+    setCheckoutInterval(interval);
+    setIsCheckoutOpen(true);
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -134,6 +151,95 @@ function AppInner() {
       window.history.replaceState({}, '', cleanedUrl);
     }
   }, []);
+
+  // Verify Stripe / PayPal checkout return query parameters
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const checkoutStatus = params.get('checkout');
+    if (!checkoutStatus) return;
+
+    const provider = params.get('provider') === 'paypal' ? 'paypal' : 'stripe';
+    const sessionId = params.get('session_id') || '';
+    const paypalOrderId = params.get('token') || '';
+
+    setIsCheckoutOpen(true);
+
+    const cleanCheckoutParams = () => {
+      params.delete('checkout');
+      params.delete('provider');
+      params.delete('session_id');
+      params.delete('token');
+      params.delete('PayerID');
+      const remaining = params.toString();
+      const nextUrl = `${window.location.pathname === '/checkout' ? '/' : window.location.pathname}${remaining ? `?${remaining}` : ''}`;
+      window.history.replaceState({}, '', nextUrl);
+    };
+
+    if (checkoutStatus === 'canceled') {
+      setCheckoutReturnState({ status: 'canceled', provider });
+      cleanCheckoutParams();
+      return;
+    }
+
+    if (checkoutStatus === 'success') {
+      if (!authToken) {
+        setCheckoutReturnState({
+          status: 'error',
+          provider,
+          message: 'Accedi al tuo account per completare la verifica del pagamento.',
+        });
+        return;
+      }
+
+      setCheckoutReturnState({ status: 'verifying', provider });
+
+      const verify = async () => {
+        try {
+          if (provider === 'stripe' && sessionId) {
+            const res = await fetch(
+              `/api/billing/stripe/verify-session?session_id=${encodeURIComponent(sessionId)}`,
+              { headers: { Authorization: `Bearer ${authToken}` } }
+            );
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.success) {
+              throw new Error(data.error || 'Impossibile verificare la sessione Stripe.');
+            }
+          } else if (provider === 'paypal' && paypalOrderId) {
+            const res = await fetch('/api/billing/paypal/capture-order', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${authToken}`,
+              },
+              body: JSON.stringify({ orderId: paypalOrderId }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.success) {
+              throw new Error(data.error || 'Impossibile confermare il pagamento PayPal.');
+            }
+          }
+
+          await fetchProfile(authToken);
+          setCheckoutReturnState({
+            status: 'success',
+            provider,
+            message: 'Il tuo piano SmartJump Pro è stato attivato con successo. Ora hai link illimitati!',
+          });
+        } catch (err: any) {
+          setCheckoutReturnState({
+            status: 'error',
+            provider,
+            message: err?.message || 'Errore durante la verifica del pagamento.',
+          });
+        } finally {
+          cleanCheckoutParams();
+        }
+      };
+
+      verify();
+    }
+  }, [authToken]);
 
   const [customBaseUrl, setCustomBaseUrl] = useState<string>(() => {
     if (typeof window !== 'undefined') {
@@ -413,7 +519,7 @@ function AppInner() {
       const activeCount = links.length;
       if (activeCount >= currentUser.maxLinks) {
         setIsCreateModalOpen(false);
-        setIsUpgradeModalOpen(true);
+        openCheckout('annual');
         return;
       }
     }
@@ -459,7 +565,7 @@ function AppInner() {
           const errData = await res.json().catch(() => ({}));
           if (errData.upgradeRequired) {
             setIsCreateModalOpen(false);
-            setIsUpgradeModalOpen(true);
+            openCheckout('annual');
             return;
           }
         }
@@ -608,12 +714,17 @@ function AppInner() {
       {/* Header */}
       <Header
         currentTab={currentTab}
-        onTabChange={setCurrentTab}
+        onTabChange={(tab) => {
+          setIsCheckoutOpen(false);
+          setCurrentTab(tab);
+        }}
+        onLogoClick={() => setIsCheckoutOpen(false)}
         onOpenCreateModal={() => {
           if (isFreeAtLimit) {
-            setIsUpgradeModalOpen(true);
+            openCheckout('annual');
             return;
           }
+          setIsCheckoutOpen(false);
           setEditingLink(null);
           setDefaultFolderForNewLink('');
           setIsCreateModalOpen(true);
@@ -623,13 +734,42 @@ function AppInner() {
           setAuthModalMode(mode || 'login');
           setIsAuthModalOpen(true);
         }}
-        onOpenUpgrade={() => setIsUpgradeModalOpen(true)}
+        onOpenUpgrade={() => openCheckout('annual')}
         onLogout={handleLogout}
       />
 
       {/* Main Viewport Content */}
-      <main className={!currentUser ? "flex-1 w-full relative z-10" : "flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 relative z-10"}>
-        {!currentUser ? (
+      <main
+        className={
+          isCheckoutOpen || !currentUser
+            ? 'flex-1 w-full relative z-10'
+            : 'flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 relative z-10'
+        }
+      >
+        {isCheckoutOpen ? (
+          <CheckoutPage
+            currentUser={currentUser}
+            authToken={authToken}
+            initialInterval={checkoutInterval}
+            returnState={checkoutReturnState}
+            onClearReturnState={() => setCheckoutReturnState({ status: 'idle' })}
+            onBack={() => setIsCheckoutOpen(false)}
+            onOpenAuth={(mode) => {
+              setAuthModalMode(mode);
+              setIsAuthModalOpen(true);
+            }}
+            onPaymentSuccess={async () => {
+              if (authToken) {
+                await fetchProfile(authToken);
+              }
+              setCheckoutReturnState({
+                status: 'success',
+                provider: 'paypal',
+                message: 'Il tuo piano SmartJump Pro è stato attivato con successo. Ora hai link illimitati!',
+              });
+            }}
+          />
+        ) : !currentUser ? (
           /* Home Page Pubblica: Landing Page per visitatori prima del login */
           <LandingPage
             onGoToDashboard={() => {
@@ -644,7 +784,7 @@ function AppInner() {
               setAuthModalMode('login');
               setIsAuthModalOpen(true);
             }}
-            onOpenUpgrade={() => setIsUpgradeModalOpen(true)}
+            onOpenUpgrade={(interval?: BillingInterval) => openCheckout(interval || 'annual')}
             currentUser={currentUser}
           />
         ) : (
@@ -662,13 +802,13 @@ function AppInner() {
                       Limite del Piano Free Raggiunto ({links.length}/5 link attivi)
                     </div>
                     <div className="text-amber-800 dark:text-amber-300/90 text-xs">
-                      Hai raggiunto il limite massimo del piano gratuito. Passa a PRO per creare link illimitati e gestire le tue campagne senza restrizioni!
+                      Hai raggiunto il limite massimo del piano gratuito. Passa a PRO (10 €/mese o 100 €/anno) per link illimitati!
                     </div>
                   </div>
                 </div>
                 <button
-                  onClick={() => setIsUpgradeModalOpen(true)}
-                  className="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-xl transition-all shadow-md flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+                  onClick={() => openCheckout('annual')}
+                  className="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-xl transition-all shadow-md flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Zap className="w-4 h-4 fill-current" />
                   <span>Sblocca PRO Illimitato</span>
@@ -683,7 +823,7 @@ function AppInner() {
                 customBaseUrl={customBaseUrl}
                 onOpenCreateModal={(preselectedFolder?: string) => {
                   if (isFreeAtLimit) {
-                    setIsUpgradeModalOpen(true);
+                    openCheckout('annual');
                     return;
                   }
                   setEditingLink(null);
@@ -788,18 +928,6 @@ function AppInner() {
         onSuccess={(user, token) => {
           setPendingResetToken('');
           handleAuthSuccess(user, token);
-        }}
-      />
-
-      {/* Upgrade to PRO Modal (SamCart Integration) */}
-      <UpgradeProModal
-        isOpen={isUpgradeModalOpen}
-        onClose={() => setIsUpgradeModalOpen(false)}
-        currentUser={currentUser}
-        onOpenAuth={() => {
-          setIsUpgradeModalOpen(false);
-          setAuthModalMode('register');
-          setIsAuthModalOpen(true);
         }}
       />
     </div>
